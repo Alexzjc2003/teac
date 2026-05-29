@@ -626,10 +626,10 @@ impl DisplayAsTree for CastExpr {
         let mut new_indent = indent_levels.to_vec();
         new_indent.push(is_last);
         if let Some(as_type) = &self.as_type {
-            self.expr_unit.fmt_tree(f, indent_levels, is_last)?;
-            writeln!(f, "{}as {}", tree_indent(indent_levels, true), as_type)
+            self.expr_unit.fmt_tree(f, &new_indent, is_last)?;
+            writeln!(f, "{}as {}", tree_indent(&new_indent, true), as_type)
         } else {
-            self.expr_unit.fmt_tree(f, indent_levels, true)
+            self.expr_unit.fmt_tree(f, &new_indent, true)
         }
     }
 }
