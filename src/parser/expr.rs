@@ -323,10 +323,11 @@ impl<'a> ParseContext<'a> {
                 return Ok(Box::new(ast::CastExpr { expr_unit, as_type }));
             }
         }
-        return Ok(Box::new(ast::CastExpr {
+
+        Ok(Box::new(ast::CastExpr {
             expr_unit,
             as_type: None,
-        }));
+        }))
     }
 
     /// Parses an `arith_expr` node into a boxed [`ast::ArithExpr`].
