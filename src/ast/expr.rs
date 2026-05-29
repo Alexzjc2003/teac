@@ -5,6 +5,8 @@
 //! boolean expressions, comparison expressions, function calls, and the
 //! general-purpose expression units that glue everything together.
 
+use crate::ast::TypeSpecifier;
+
 use super::ops::*;
 use super::types::Pos;
 
@@ -80,7 +82,7 @@ pub enum ArithExprInner {
     /// A binary arithmetic operation such as `a + b`.
     ArithBiOpExpr(Box<ArithBiOpExpr>),
     /// A leaf expression unit (number literal, identifier, function call, …).
-    ExprUnit(Box<ExprUnit>),
+    CastExpr(Box<CastExpr>),
 }
 
 /// An arithmetic expression, pairing the inner value with a source position.
@@ -189,11 +191,21 @@ impl FnCall {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct CastExpr {
+    /// Underlying expr unit
+    pub expr_unit: Box<ExprUnit>,
+    /// Type casting into
+    pub as_type: Option<TypeSpecifier>,
+}
+
 /// The inner representation of a leaf expression unit.
 #[derive(Debug, Clone)]
 pub enum ExprUnitInner {
     /// An integer literal.
     Num(i32),
+    /// A float literal.
+    Float(f32),
     /// A simple variable identifier.
     Id(String),
     /// A parenthesised arithmetic sub-expression.

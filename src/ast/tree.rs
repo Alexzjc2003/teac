@@ -608,7 +608,28 @@ impl DisplayAsTree for ArithExpr {
         new_indent.push(is_last);
         match &self.inner {
             ArithExprInner::ArithBiOpExpr(expr) => expr.fmt_tree(f, &new_indent, true),
-            ArithExprInner::ExprUnit(unit) => unit.fmt_tree(f, &new_indent, true),
+            ArithExprInner::CastExpr(expr) => expr.fmt_tree(f, &new_indent, true),
+        }
+    }
+}
+
+/// Prints a `CastExpr` header then delegates to the concrete inner variant
+impl DisplayAsTree for CastExpr {
+    fn fmt_tree(
+        &self,
+        f: &mut Formatter<'_>,
+        indent_levels: &[bool],
+        is_last: bool,
+    ) -> Result<(), Error>
+    {
+        writeln!(f, "{}CastExpr", tree_indent(indent_levels, is_last))?;
+        let mut new_indent = indent_levels.to_vec();
+        new_indent.push(is_last);
+        if let Some(as_type) = &self.as_type {
+            self.expr_unit.fmt_tree(f, indent_levels, is_last)?;
+            writeln!(f, "{}as {}", tree_indent(indent_levels, true), as_type)
+        } else {
+            self.expr_unit.fmt_tree(f, indent_levels, true)
         }
     }
 }
@@ -696,6 +717,7 @@ impl DisplayAsTree for ExprUnit {
         new_indent.push(is_last);
         match &self.inner {
             ExprUnitInner::Num(n) => writeln!(f, "{}Num({})", tree_indent(&new_indent, true), n),
+            ExprUnitInner::Float(n) => writeln!(f, "{}Float({})", tree_indent(&new_indent, true), n),
             ExprUnitInner::Id(id) => writeln!(f, "{}Id({})", tree_indent(&new_indent, true), id),
             ExprUnitInner::ArithExpr(ae) => ae.fmt_tree(f, &new_indent, true),
             ExprUnitInner::FnCall(fc) => fc.fmt_tree(f, &new_indent, true),

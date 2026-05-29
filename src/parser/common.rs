@@ -20,6 +20,18 @@ pub enum Error {
         source: std::num::ParseIntError,
     },
 
+    /// A float literal that could not be parsed as a valid `f32`.
+    /// Includes the original source text, its position, and the underlying
+    /// `ParseFloatError` as the error source.
+    #[error("invalid float literal `{literal}` at line {line}, column {column}")]
+    InvalidFloat {
+        literal: String,
+        line: usize,
+        column: usize,
+        #[source]
+        source: std::num::ParseFloatError,
+    },
+
     /// An I/O error encountered while reading source input.
     #[error("I/O error")]
     Io(#[from] std::io::Error),
@@ -121,6 +133,23 @@ pub(crate) fn parse_num(pair: Pair) -> ParseResult<i32> {
     let (line, column) = pair.as_span().start_pos().line_col();
 
     literal.parse().map_err(|source| Error::InvalidNumber {
+        literal,
+        line,
+        column,
+        source,
+    })
+}
+
+/// Parses a float literal from a `float` parse-tree node.
+///
+/// Reads the raw text of `pair`, attempts to parse it as an `f32`, and wraps
+/// any failure in [`Error::InvalidNumber`] that includes the literal text and
+/// its source position.
+pub(crate) fn parse_float(pair: Pair) -> ParseResult<f32> {
+    let literal = pair.as_str().to_string();
+    let (line, column) = pair.as_span().start_pos().line_col();
+
+    literal.parse().map_err(|source| Error::InvalidFloat {
         literal,
         line,
         column,

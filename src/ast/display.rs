@@ -17,6 +17,7 @@ impl Display for BuiltIn {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result<(), Error> {
         match self {
             BuiltIn::Int => write!(f, "int"),
+            BuiltIn::Float => write!(f, "float"),
         }
     }
 }
@@ -104,7 +105,7 @@ impl Display for ArithExprInner {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result<(), Error> {
         match self {
             ArithExprInner::ArithBiOpExpr(expr) => write!(f, "{}", expr),
-            ArithExprInner::ExprUnit(unit) => write!(f, "{}", unit),
+            ArithExprInner::CastExpr(expr) => write!(f, "{}", expr),
         }
     }
 }
@@ -113,6 +114,17 @@ impl Display for ArithExprInner {
 impl Display for ArithExpr {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result<(), Error> {
         write!(f, "{}", self.inner)
+    }
+}
+
+/// Formats a cast expression
+impl Display for CastExpr {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        if let Some(as_type) = &self.as_type {
+            write!(f, "{} as {}", self.expr_unit, as_type)
+        }  else{
+            write!(f, "{}", self.expr_unit)
+        }
     }
 }
 
@@ -252,6 +264,7 @@ impl Display for ExprUnitInner {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result<(), Error> {
         match self {
             ExprUnitInner::Num(n) => write!(f, "{}", n),
+            ExprUnitInner::Float(n) => write!(f, "{}", n),
             ExprUnitInner::Id(id) => write!(f, "{}", id),
             ExprUnitInner::ArithExpr(a) => write!(f, "{}", a),
             ExprUnitInner::FnCall(fc) => write!(f, "{}", fc),

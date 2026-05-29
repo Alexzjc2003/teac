@@ -1,6 +1,6 @@
 use crate::ast;
 
-use super::common::{get_pos, grammar_error, parse_num, Pair, ParseResult, Rule};
+use super::common::{get_pos, grammar_error, parse_float, parse_num, Pair, ParseResult, Rule};
 use super::ParseContext;
 
 impl<'a> ParseContext<'a> {
@@ -309,6 +309,26 @@ impl<'a> ParseContext<'a> {
         Err(grammar_error("comp_op", &pair_for_error))
     }
 
+    /// Parses a `cast_expr` node into a boxed [`ast::CastExpr`].
+    ///
+    /// A cast expression is the upper level of an `expr_unit` node, optionally
+    /// followed with a type specifier, indicating the type converting into.
+    pub(crate) fn parse_cast_expr(&self, pair: Pair) -> ParseResult<Box<ast::CastExpr>> {
+        let pairs: Vec<_> = pair.clone().into_inner().collect();
+        let expr_unit = self.parse_expr_unit(pairs[0].clone())?;
+
+        for inner in pairs {
+            if inner.as_rule() == Rule::type_spec {
+                let as_type = self.parse_type_spec(pair)?;
+                return Ok(Box::new(ast::CastExpr { expr_unit, as_type }));
+            }
+        }
+        return Ok(Box::new(ast::CastExpr {
+            expr_unit,
+            as_type: None,
+        }));
+    }
+
     /// Parses an `arith_expr` node into a boxed [`ast::ArithExpr`].
     ///
     /// An arithmetic expression is a sequence of `arith_term` nodes optionally
@@ -369,10 +389,10 @@ impl<'a> ParseContext<'a> {
         }
 
         // Seed the accumulator with the first expression unit.
-        let first_unit = self.parse_expr_unit(inner_pairs[0].clone())?;
+        let first_expr = self.parse_cast_expr(inner_pairs[0].clone())?;
         let mut expr = Box::new(ast::ArithExpr {
-            pos: first_unit.pos,
-            inner: ast::ArithExprInner::ExprUnit(first_unit),
+            pos: first_expr.expr_unit.pos,
+            inner: ast::ArithExprInner::CastExpr(first_expr),
         });
 
         // Walk through the remaining pairs looking for multiplicative operators.
@@ -380,10 +400,10 @@ impl<'a> ParseContext<'a> {
         while i < inner_pairs.len() {
             if inner_pairs[i].as_rule() == Rule::arith_mul_op {
                 let op = self.parse_arith_mul_op(inner_pairs[i].clone())?;
-                let right_unit = self.parse_expr_unit(inner_pairs[i + 1].clone())?;
+                let right_unit = self.parse_cast_expr(inner_pairs[i + 1].clone())?;
                 let right = Box::new(ast::ArithExpr {
-                    pos: right_unit.pos,
-                    inner: ast::ArithExprInner::ExprUnit(right_unit),
+                    pos: right_unit.expr_unit.pos,
+                    inner: ast::ArithExprInner::CastExpr(right_unit),
                 });
 
                 expr = Box::new(ast::ArithExpr {
@@ -481,6 +501,18 @@ impl<'a> ParseContext<'a> {
             }));
         }
 
+        // `-<float_literal>` - negated float literal.
+        if filtered.len() == 2
+            && filtered[0].as_rule() == Rule::op_sub
+            && filtered[1].as_rule() == Rule::float_literal
+        {
+            let float = parse_float(filtered[1].clone())?;
+            return Ok(Box::new(ast::ExprUnit {
+                pos,
+                inner: ast::ExprUnitInner::Float(-float),
+            }));
+        }
+
         // `(<arith_expr>)` — parenthesised arithmetic expression.
         if filtered.len() == 1 && filtered[0].as_rule() == Rule::arith_expr {
             return Ok(Box::new(ast::ExprUnit {
@@ -503,6 +535,15 @@ impl<'a> ParseContext<'a> {
             return Ok(Box::new(ast::ExprUnit {
                 pos,
                 inner: ast::ExprUnitInner::Num(num),
+            }));
+        }
+
+        // `<float_literal>` — plain float literal.
+        if filtered.len() == 1 && filtered[0].as_rule() == Rule::float_literal {
+            let float = parse_float(filtered[0].clone())?;
+            return Ok(Box::new(ast::ExprUnit {
+                pos,
+                inner: ast::ExprUnitInner::Float(float),
             }));
         }
 
