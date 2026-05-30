@@ -1,7 +1,8 @@
 use crate::ast;
+use crate::parser::common::parse_num;
 
+use super::common::{get_pos, grammar_error, Pair, ParseResult, Rule};
 use super::ParseContext;
-use super::common::{ParseResult, Pair, Rule, get_pos, grammar_error};
 
 impl<'a> ParseContext<'a> {
     /// Parses a `code_block_stmt` node into a boxed [`ast::CodeBlockStmt`].
@@ -13,6 +14,7 @@ impl<'a> ParseContext<'a> {
     /// * `call_stmt`       → [`Self::parse_call_stmt`]
     /// * `if_stmt`         → [`Self::parse_if_stmt`]
     /// * `while_stmt`      → [`Self::parse_while_stmt`]
+    /// * `for_stmt`        → [`Self::parse_for_stmt`]
     /// * `return_stmt`     → [`Self::parse_return_stmt`]
     /// * `continue_stmt`   → wraps a unit [`ast::ContinueStmt`]
     /// * `break_stmt`      → wraps a unit [`ast::BreakStmt`]
@@ -51,6 +53,11 @@ impl<'a> ParseContext<'a> {
                 Rule::while_stmt => {
                     return Ok(Box::new(ast::CodeBlockStmt {
                         inner: ast::CodeBlockStmtInner::While(self.parse_while_stmt(inner)?),
+                    }));
+                }
+                Rule::for_stmt => {
+                    return Ok(Box::new(ast::CodeBlockStmt {
+                        inner: ast::CodeBlockStmtInner::For(self.parse_for_stmt(inner)?),
                     }));
                 }
                 Rule::return_stmt => {
@@ -245,9 +252,75 @@ impl<'a> ParseContext<'a> {
         }
 
         Ok(Box::new(ast::WhileStmt {
-            bool_unit: bool_unit
-                .ok_or_else(|| grammar_error("cond.bool_unit", &pair_for_error))?,
+            bool_unit: bool_unit.ok_or_else(|| grammar_error("cond.bool_unit", &pair_for_error))?,
             stmts,
         }))
+    }
+
+    fn parse_for_stmt(&self, pair: Pair) -> ParseResult<Box<ast::ForStmt>> {
+        let pair_for_error = pair.clone();
+        let mut identifier = None;
+        let mut start = None;
+        let mut end = None;
+        let mut stmts = Vec::new();
+
+        for inner in pair.into_inner() {
+            match inner.as_rule() {
+                Rule::identifier => identifier = Some(inner.as_str().to_string()),
+                Rule::range_bound => {
+                    if let None = start {
+                        start = Some(self.parse_range_bound(inner)?);
+                    } else {
+                        end = Some(self.parse_range_bound(inner)?);
+                    }
+                }
+                Rule::code_block_stmt => {
+                    stmts.push(*self.parse_code_block_stmt(inner)?);
+                }
+                _ => {}
+            }
+        }
+
+        Ok(Box::new(ast::ForStmt {
+            identifier: identifier
+                .ok_or_else(|| grammar_error("for.identifier", &pair_for_error))?,
+            start: start.ok_or_else(|| grammar_error("for.start", &pair_for_error))?,
+            end: end.ok_or_else(|| grammar_error("for.end", &pair_for_error))?,
+            stmts,
+        }))
+    }
+
+    fn parse_range_bound(&self, pair: Pair) -> ParseResult<Box<ast::RangeBound>> {
+        let pair_for_error = pair.clone();
+        let inner_pairs: Vec<_> = pair.into_inner().collect();
+
+        // Strip parentheses to obtain the meaningful children.
+        let filtered: Vec<_> = inner_pairs
+            .iter()
+            .filter(|p| !matches!(p.as_rule(), Rule::lparen | Rule::rparen))
+            .cloned()
+            .collect();
+
+        for p in filtered {
+            match p.as_rule() {
+                Rule::arith_expr => {
+                    return Ok(Box::new(ast::RangeBound::ArithExpr(
+                        self.parse_arith_expr(p)?,
+                    )));
+                }
+                Rule::fn_call => {
+                    return Ok(Box::new(ast::RangeBound::FnCall(self.parse_fn_call(p)?)));
+                }
+                Rule::num => {
+                    return Ok(Box::new(ast::RangeBound::Num(parse_num(p)?)));
+                }
+                Rule::identifier => {
+                    return Ok(Box::new(ast::RangeBound::Id(p.as_str().to_string())));
+                }
+                _ => {}
+            }
+        }
+
+        Err(grammar_error("range_bound.unknown", &pair_for_error))
     }
 }

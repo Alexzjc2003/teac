@@ -354,6 +354,7 @@ impl DisplayAsTree for CodeBlockStmtInner {
             CodeBlockStmtInner::Call(stmt) => stmt.fmt_tree(f, indent_levels, is_last),
             CodeBlockStmtInner::If(stmt) => stmt.fmt_tree(f, indent_levels, is_last),
             CodeBlockStmtInner::While(stmt) => stmt.fmt_tree(f, indent_levels, is_last),
+            CodeBlockStmtInner::For(stmt) => stmt.fmt_tree(f, indent_levels, is_last),
             CodeBlockStmtInner::Return(stmt) => stmt.fmt_tree(f, indent_levels, is_last),
             CodeBlockStmtInner::Continue(stmt) => stmt.fmt_tree(f, indent_levels, is_last),
             CodeBlockStmtInner::Break(stmt) => stmt.fmt_tree(f, indent_levels, is_last),
@@ -438,6 +439,49 @@ impl DisplayAsTree for WhileStmt {
         new_indent.push(is_last);
         writeln!(f, "{}Body:", tree_indent(&new_indent, false))?;
         self.stmts.fmt_tree(f, &new_indent, true)
+    }
+}
+
+impl DisplayAsTree for ForStmt {
+    fn fmt_tree(
+        &self,
+        f: &mut Formatter<'_>,
+        indent_levels: &[bool],
+        is_last: bool,
+    ) -> Result<(), Error> {
+        writeln!(
+            f,
+            "{}ForStmt Var: {}",
+            tree_indent(indent_levels, is_last),
+            self.identifier
+        )?;
+        let mut new_indent = indent_levels.to_vec();
+        new_indent.push(is_last);
+
+        writeln!(f, "{}Start:", tree_indent(&new_indent, false))?;
+        self.start.fmt_tree(f, &new_indent, false)?;
+        writeln!(f, "{}End:", tree_indent(&new_indent, false))?;
+        self.end.fmt_tree(f, &new_indent, false)?;
+        writeln!(f, "{}Body:", tree_indent(&new_indent, false))?;
+        self.stmts.fmt_tree(f, &new_indent, true)
+    }
+}
+
+impl DisplayAsTree for RangeBound {
+    fn fmt_tree(
+        &self,
+        f: &mut Formatter<'_>,
+        indent_levels: &[bool],
+        is_last: bool,
+    ) -> Result<(), Error> {
+        let mut new_indent = indent_levels.to_vec();
+        new_indent.push(is_last);
+        match self {
+            RangeBound::ArithExpr(arith_expr) => arith_expr.fmt_tree(f, &new_indent, is_last),
+            RangeBound::FnCall(fn_call) => fn_call.fmt_tree(f, &new_indent, is_last),
+            RangeBound::Num(n) => writeln!(f, "{}Num({})", tree_indent(&new_indent, is_last), n),
+            RangeBound::Id(s) => writeln!(f, "{}Id({})", tree_indent(&new_indent, is_last), s),
+        }
     }
 }
 
@@ -620,8 +664,7 @@ impl DisplayAsTree for CastExpr {
         f: &mut Formatter<'_>,
         indent_levels: &[bool],
         is_last: bool,
-    ) -> Result<(), Error>
-    {
+    ) -> Result<(), Error> {
         writeln!(f, "{}CastExpr", tree_indent(indent_levels, is_last))?;
         let mut new_indent = indent_levels.to_vec();
         new_indent.push(is_last);
@@ -717,7 +760,9 @@ impl DisplayAsTree for ExprUnit {
         new_indent.push(is_last);
         match &self.inner {
             ExprUnitInner::Num(n) => writeln!(f, "{}Num({})", tree_indent(&new_indent, true), n),
-            ExprUnitInner::Float(n) => writeln!(f, "{}Float({})", tree_indent(&new_indent, true), n),
+            ExprUnitInner::Float(n) => {
+                writeln!(f, "{}Float({})", tree_indent(&new_indent, true), n)
+            }
             ExprUnitInner::Id(id) => writeln!(f, "{}Id({})", tree_indent(&new_indent, true), id),
             ExprUnitInner::ArithExpr(ae) => ae.fmt_tree(f, &new_indent, true),
             ExprUnitInner::FnCall(fc) => fc.fmt_tree(f, &new_indent, true),
