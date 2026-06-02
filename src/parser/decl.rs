@@ -66,6 +66,11 @@ impl<'a> ParseContext<'a> {
                         inner: ast::ProgramElementInner::FnDef(self.parse_fn_def(inner)?),
                     })));
                 }
+                Rule::impl_def => {
+                    return Ok(Some(Box::new(ast::ProgramElement {
+                        inner: ast::ProgramElementInner::ImplDef(self.parse_impl_def(inner)?),
+                    })));
+                }
                 _ => {}
             }
         }
@@ -456,15 +461,24 @@ impl<'a> ParseContext<'a> {
     /// # Arguments
     /// * `pair` – the `param_decl` parse-tree node.
     fn parse_param_decl(&self, pair: Pair) -> ParseResult<Box<ast::ParamDecl>> {
-        let pair_for_error = pair.clone();
+        let mut param_self_mutable = None;
+        let mut decls = vec![];
+
         for inner in pair.into_inner() {
-            if inner.as_rule() == Rule::typed_var_decl_list {
-                return Ok(Box::new(ast::ParamDecl {
-                    decls: self.parse_typed_var_decl_list(inner)?,
-                }));
+            match inner.as_rule() {
+                Rule::self_param => {
+                    param_self_mutable =
+                        Some(inner.into_inner().any(|p| p.as_rule() == Rule::kw_mut))
+                }
+                Rule::typed_var_decl_list => decls = self.parse_typed_var_decl_list(inner)?,
+                _ => {}
             }
         }
-        Err(grammar_error("param_decl", &pair_for_error))
+
+        Ok(Box::new(ast::ParamDecl {
+            param_self_mutable,
+            decls,
+        }))
     }
 
     /// Parses a `fn_def` node into a boxed [`ast::FnDef`].
@@ -492,6 +506,28 @@ impl<'a> ParseContext<'a> {
         Ok(Box::new(ast::FnDef {
             fn_decl: fn_decl.ok_or_else(|| grammar_error("fn_def.fn_decl", &pair_for_error))?,
             stmts,
+        }))
+    }
+
+    pub(crate) fn parse_impl_def(&self, pair: Pair) -> ParseResult<Box<ast::ImplDef>> {
+        let pair_for_error = pair.clone();
+        let mut identifier = None;
+        let mut fn_defs = Vec::new();
+
+        for inner in pair.into_inner() {
+            match inner.as_rule() {
+                Rule::identifier => identifier = Some(inner.as_str().to_string()),
+                Rule::fn_def => {
+                    fn_defs.push(*self.parse_fn_def(inner)?);
+                }
+                _ => {}
+            }
+        }
+
+        Ok(Box::new(ast::ImplDef {
+            identifier: identifier
+                .ok_or_else(|| grammar_error("impl_def.identifier", &pair_for_error))?,
+            member_funcs: fn_defs,
         }))
     }
 }

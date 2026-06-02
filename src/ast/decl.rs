@@ -117,6 +117,8 @@ pub struct StructDef {
 /// named (and optionally typed) variable declarations.
 #[derive(Debug, Clone)]
 pub struct ParamDecl {
+    /// Optional self parameter, Some(true) if it is mutable
+    pub param_self_mutable: Option<bool>,
     /// The list of parameter variable declarations.
     pub decls: VarDeclList,
 }
@@ -159,4 +161,13 @@ impl Deref for FnDeclStmt {
     fn deref(&self) -> &Self::Target {
         &self.fn_decl
     }
+}
+
+/// A impl def block, an identifier, and several `FnDef` for that type
+#[derive(Debug, Clone)]
+pub struct ImplDef {
+    /// /Name of the type
+    pub identifier: String,
+    /// Functions defined for that type
+    pub member_funcs: Vec<FnDef>
 }

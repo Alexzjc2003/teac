@@ -174,6 +174,8 @@ pub struct FnCall {
     pub name: String,
     /// The list of argument values passed to the function.
     pub vals: RightValList,
+    /// Optional expression unit for member/array access
+    pub expr_prefix: Option<ExprUnitInner>,
 }
 
 /// Implementation of helper methods for function calls.
@@ -185,6 +187,8 @@ impl FnCall {
         if let Some(module) = &self.module_prefix {
             // Combine module prefix and function name with `::` separator.
             format!("{module}::{}", self.name)
+        // } else if let Some(prefix) = &self.expr_prefix {
+        //     format!("{}.{}", prefix, self.name)
         } else {
             self.name.clone()
         }

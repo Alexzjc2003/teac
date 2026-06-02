@@ -43,8 +43,9 @@ pub use stmt::{
 };
 
 pub use decl::{
-    ArrayInitializer, FnDecl, FnDeclStmt, FnDef, ParamDecl, StructDef, VarDecl, VarDeclArray,
-    VarDeclInner, VarDeclStmt, VarDeclStmtInner, VarDef, VarDefArray, VarDefInner, VarDefScalar,
+    ArrayInitializer, FnDecl, FnDeclStmt, FnDef, ImplDef, ParamDecl, StructDef, VarDecl,
+    VarDeclArray, VarDeclInner, VarDeclStmt, VarDeclStmtInner, VarDef, VarDefArray, VarDefInner,
+    VarDefScalar,
 };
 
 pub use program::{Program, ProgramElement, ProgramElementInner, UseStmt};

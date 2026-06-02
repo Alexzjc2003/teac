@@ -101,6 +101,7 @@ impl DisplayAsTree for ProgramElement {
             ProgramElementInner::StructDef(s) => s.fmt_tree(f, indent_levels, is_last),
             ProgramElementInner::FnDeclStmt(d) => d.fmt_tree(f, indent_levels, is_last),
             ProgramElementInner::FnDef(def) => def.fmt_tree(f, indent_levels, is_last),
+            ProgramElementInner::ImplDef(def) => def.fmt_tree(f, indent_levels, is_last),
         }
     }
 }
@@ -244,6 +245,28 @@ impl DisplayAsTree for FnDef {
         let mut new_indent = indent_levels.to_vec();
         new_indent.push(!is_last);
         self.stmts.fmt_tree(f, &new_indent, true)
+    }
+}
+
+// Prints the type the impldef is for, then fn_defs
+impl DisplayAsTree for ImplDef {
+    fn fmt_tree(
+        &self,
+        f: &mut Formatter<'_>,
+        indent_levels: &[bool],
+        is_last: bool,
+    ) -> Result<(), Error>
+    {
+        let mut new_indent = indent_levels.to_vec();
+        new_indent.push(!is_last);
+        
+        writeln!(f, "{}Impl {}:", tree_indent(&new_indent, false), self.identifier)?;
+        
+        let last_index = self.member_funcs.len().saturating_sub(1);
+        for (i, def) in self.member_funcs.iter().enumerate() {
+            def.fmt_tree(f, &new_indent, i == last_index)?;
+        }
+        Ok(())
     }
 }
 

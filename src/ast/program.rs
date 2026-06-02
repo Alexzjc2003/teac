@@ -5,7 +5,7 @@
 //! variable declarations/definitions, struct definitions, function forward
 //! declarations, and function definitions.
 
-use super::decl::{FnDeclStmt, FnDef, StructDef, VarDeclStmt};
+use super::decl::{FnDeclStmt, FnDef, ImplDef, StructDef, VarDeclStmt};
 
 /// A `use` statement that imports an external module into the current scope,
 /// e.g. `use io;`.
@@ -26,6 +26,8 @@ pub enum ProgramElementInner {
     FnDeclStmt(Box<FnDeclStmt>),
     /// A function definition with a body.
     FnDef(Box<FnDef>),
+    /// A impl block.
+    ImplDef(Box<ImplDef>),
 }
 
 /// A single top-level element in a program, wrapping its specific kind.

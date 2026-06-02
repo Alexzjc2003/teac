@@ -113,6 +113,10 @@ kw_use = @{ "use" ~ WHITESPACE }
 // Example: "for i in 0..4"
 kw_for = @{ "for" ~ WHITESPACE }
 kw_in = @{ "in" ~ WHITESPACE }
+// Example: "impl Counter { fn get(&self) -> i32 { return self.value; } }"
+kw_impl = @{ "impl" ~ WHITESPACE }
+kw_self = @{ "self" ~ &(WHITESPACE | semicolon | comma | rparen | lbrace | rbrace | rbracket | op_assign)} 
+kw_mut = @{ "mut" ~ WHITESPACE }
 
 // Identifier: starts with letter or underscore, followed by letters, digits, or underscores
 // Cannot be a keyword: this step is performed after the keyword is recognized.
@@ -165,6 +169,7 @@ program_element = {
     | struct_def
     | fn_decl_stmt
     | fn_def
+    | impl_def
 }
 
 // Struct definition
@@ -232,16 +237,31 @@ fn_decl = {
     | kw_fn ~ identifier ~ lparen ~ param_decl? ~ rparen
 }
 
+// Self parameter: self param for impl functions
+// Example: "impl Counter { fn get(&self) -> i32 { return self.value; } }"
+self_param = {
+    // mutable reference
+    ampersand ~ kw_mut ~ kw_self
+    // immutable reference
+    | ampersand ~ kw_self
+}
+
 // Parameter declaration: list of parameter variables (types required)
 // Example: "x:i32, y:i32" in "fn add(x:i32, y:i32) -> i32 { }"
 param_decl = {
-    typed_var_decl_list
+    self_param ~ (comma ~ typed_var_decl_list)?
+    | typed_var_decl_list
 }
 
 // Function definition: declaration with implementation
 // Example: "fn main() -> i32 { let x:i32 = 0; return x; }"
 fn_def = {
     fn_decl ~ lbrace ~ code_block_stmt* ~ rbrace
+}
+
+// Impl definition: define a implementation for a class
+impl_def = {
+    kw_impl ~ identifier ~ lbrace ~ fn_def* ~ rbrace
 }
 
 // Statements
@@ -445,13 +465,20 @@ left_val = {
 // Examples: "std::getint()", "quickread()", "addedge(x, y)"
 fn_call = {
     module_prefixed_call
+    | method_call
     | local_call
 }
 
 // Function call with module prefix, supporting multi-level paths
-// Examples: "std::getint()", "std::putch(10)", "a::b::func(x)"
+// Examples: "std::getint()", "std::putch(10)", "a::b::func(x)", "Self::func()"
 module_prefixed_call = {
     identifier ~ (double_colon ~ identifier)+ ~ lparen ~ right_val_list? ~ rparen
+}
+
+// Method call on objects
+// Examples: "counter.add(1)", "self.add(3)"
+method_call = {
+    identifier ~ (expr_suffix ~ !lparen)* ~ dot ~ identifier ~ lparen ~ right_val_list? ~ rparen
 }
 
 // Local function call (no module prefix)

@@ -634,6 +634,9 @@ impl<'a> ParseContext<'a> {
                 Rule::local_call => {
                     return self.parse_local_call(inner);
                 }
+                Rule::method_call => {
+                    return self.parse_method_call(inner);
+                }
                 _ => {}
             }
         }
@@ -673,6 +676,7 @@ impl<'a> ParseContext<'a> {
             module_prefix,
             name,
             vals,
+            expr_prefix: None,
         }))
     }
 
@@ -699,6 +703,51 @@ impl<'a> ParseContext<'a> {
             module_prefix: None,
             name,
             vals,
+            expr_prefix: None,
+        }))
+    }
+
+    /// Parses a `method_call` node into a boxed [`ast::FnCall`].
+    ///
+    /// A method call has the form `a.b[c].func()`.  All
+    /// identifier children are collected; the last one becomes the function
+    /// name and the rest are parsed into a boxed [`ast::ExprUnitInner`].
+    ///
+    /// # Arguments
+    /// * `pair` – the `method_call` parse-tree node.
+    fn parse_method_call(&self, pair: Pair) -> ParseResult<Box<ast::FnCall>> {
+        let inner_pairs: Vec<_> = pair.into_inner().collect();
+        let mut base = None;
+        let mut method = None;
+        let mut vals = Vec::new();
+
+        for inner in &inner_pairs {
+            match inner.as_rule() {
+                Rule::expr_suffix => {
+                    base = Some(self.parse_expr_suffix(base.expect("base should already be parsed"), inner.clone())?)
+                }
+                Rule::identifier => {
+                    if base.is_none() {
+                        base = Some(Box::new(ast::LeftVal {
+                            pos: get_pos(inner),
+                            inner: ast::LeftValInner::Id(inner.as_str().to_string()),
+                        }))
+                    } else {
+                        method = Some(inner.as_str().to_string())
+                    }
+                }
+                Rule::right_val_list => vals = self.parse_right_val_list(inner.clone())?,
+                _ => {}
+            }
+        }
+
+        let expr_unit = left_val_to_expr_unit(*base.expect("should have a base"))?;
+
+        Ok(Box::new(ast::FnCall {
+            module_prefix: None,
+            name: method.expect("should have a method name"),
+            vals,
+            expr_prefix: Some(expr_unit.inner),
         }))
     }
 
