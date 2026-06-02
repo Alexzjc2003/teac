@@ -17,6 +17,15 @@ pub enum BuiltIn {
     Float,
 }
 
+/// Array types that support multi-dim.
+#[derive(Debug, Clone)]
+pub struct ArrayType {
+    /// Type of underlying elements
+    pub type_spec: Box<TypeSpecifier>,
+    /// Size of array
+    pub size: usize,
+}
+
 /// The inner representation of a type specifier, distinguishing between
 /// built-in primitives, user-defined composite types, and reference types.
 #[derive(Debug, Clone)]
@@ -27,6 +36,8 @@ pub enum TypeSpecifierInner {
     Composite(String),
     /// A reference to another type specifier (e.g., `&int`).
     Reference(Box<TypeSpecifier>),
+    /// An array type
+    Array(Box<ArrayType>),
 }
 
 /// A fully-annotated type specifier, pairing the type's inner representation

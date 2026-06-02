@@ -26,7 +26,7 @@ pub mod stmt;
 pub mod tree;
 pub mod types;
 
-pub use types::{BuiltIn, TypeSpecifier, TypeSpecifierInner};
+pub use types::{ArrayType, BuiltIn, TypeSpecifier, TypeSpecifierInner};
 
 pub use ops::{ArithBiOp, BoolBiOp, BoolUOp, ComOp};
 

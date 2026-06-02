@@ -190,6 +190,32 @@ impl<'a> ParseContext<'a> {
                         inner: ast::TypeSpecifierInner::Reference(Box::new(inner_ts)),
                     }));
                 }
+                Rule::array_type => {
+                    let array_children: Vec<_> = child.clone().into_inner().collect();
+
+                    let inner_type_spec = array_children
+                        .iter()
+                        .find(|c| c.as_rule() == Rule::type_spec)
+                        .expect("Array type_spec must have inner type_spec");
+                    let inner_ts = self
+                        .parse_type_spec(inner_type_spec.clone())?
+                        .expect("Array inner type_spec must not be empty");
+
+                    let size = array_children
+                        .iter()
+                        .find(|c| c.as_rule() == Rule::num)
+                        .expect("Array type_spec must have size specifier");
+                    let sz =
+                        parse_num(size.clone()).expect("Array size must not be empty") as usize;
+
+                    return Ok(Some(ast::TypeSpecifier {
+                        pos,
+                        inner: ast::TypeSpecifierInner::Array(Box::new(ast::ArrayType {
+                            type_spec: Box::new(inner_ts),
+                            size: sz,
+                        })),
+                    }));
+                }
                 Rule::kw_i32 => {
                     // Built-in integer type.
                     return Ok(Some(ast::TypeSpecifier {

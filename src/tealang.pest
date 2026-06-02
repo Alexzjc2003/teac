@@ -128,10 +128,17 @@ ref_type = {
     ampersand ~ lbracket ~ type_spec ~ rbracket
 }
 
+// Array type: [T; n], e.g., [i32; 4]
+// Examples: "let q: [[[[i32; 16]; 8]; 4]; 2];  // 4D"
+array_type = {
+    lbracket ~ type_spec ~ semicolon ~ num ~ rbracket   
+}
+
 // Type specification: integer type, user-defined type, or reference type
 // Examples: "i32", "Node", "Queue", "&[i32]"
 type_spec = {
     ref_type
+    | array_type
     | kw_f32
     | kw_i32
     | identifier

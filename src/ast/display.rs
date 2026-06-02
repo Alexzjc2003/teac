@@ -28,6 +28,7 @@ impl Display for BuiltIn {
 impl Display for TypeSpecifierInner {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result<(), Error> {
         match self {
+            TypeSpecifierInner::Array(a) => write!(f, "[{}; {}]", a.type_spec, a.size),
             TypeSpecifierInner::BuiltIn(b) => write!(f, "{}", b),
             TypeSpecifierInner::Composite(name) => write!(f, "{}", name),
             TypeSpecifierInner::Reference(inner) => write!(f, "&[{}]", inner.inner),
