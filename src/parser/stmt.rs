@@ -268,7 +268,7 @@ impl<'a> ParseContext<'a> {
             match inner.as_rule() {
                 Rule::identifier => identifier = Some(inner.as_str().to_string()),
                 Rule::range_bound => {
-                    if let None = start {
+                    if start.is_none() {
                         start = Some(self.parse_range_bound(inner)?);
                     } else {
                         end = Some(self.parse_range_bound(inner)?);
