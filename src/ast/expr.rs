@@ -175,7 +175,7 @@ pub struct FnCall {
     /// The list of argument values passed to the function.
     pub vals: RightValList,
     /// Optional expression unit for member/array access
-    pub expr_prefix: Option<ExprUnitInner>,
+    pub receiver: Option<Box<LeftVal>>,
 }
 
 /// Implementation of helper methods for function calls.

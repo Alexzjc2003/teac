@@ -676,7 +676,7 @@ impl<'a> ParseContext<'a> {
             module_prefix,
             name,
             vals,
-            expr_prefix: None,
+            receiver: None,
         }))
     }
 
@@ -703,7 +703,7 @@ impl<'a> ParseContext<'a> {
             module_prefix: None,
             name,
             vals,
-            expr_prefix: None,
+            receiver: None,
         }))
     }
 
@@ -711,24 +711,24 @@ impl<'a> ParseContext<'a> {
     ///
     /// A method call has the form `a.b[c].func()`.  All
     /// identifier children are collected; the last one becomes the function
-    /// name and the rest are parsed into a boxed [`ast::ExprUnitInner`].
+    /// name and the rest are parsed into a boxed [`ast::LeftVal`].
     ///
     /// # Arguments
     /// * `pair` – the `method_call` parse-tree node.
     fn parse_method_call(&self, pair: Pair) -> ParseResult<Box<ast::FnCall>> {
         let inner_pairs: Vec<_> = pair.into_inner().collect();
-        let mut base = None;
+        let mut receiver = None;
         let mut method = None;
         let mut vals = Vec::new();
 
         for inner in &inner_pairs {
             match inner.as_rule() {
                 Rule::expr_suffix => {
-                    base = Some(self.parse_expr_suffix(base.expect("base should already be parsed"), inner.clone())?)
+                    receiver = Some(self.parse_expr_suffix(receiver.expect("base should already be parsed"), inner.clone())?)
                 }
                 Rule::identifier => {
-                    if base.is_none() {
-                        base = Some(Box::new(ast::LeftVal {
+                    if receiver.is_none() {
+                        receiver = Some(Box::new(ast::LeftVal {
                             pos: get_pos(inner),
                             inner: ast::LeftValInner::Id(inner.as_str().to_string()),
                         }))
@@ -741,13 +741,11 @@ impl<'a> ParseContext<'a> {
             }
         }
 
-        let expr_unit = left_val_to_expr_unit(*base.expect("should have a base"))?;
-
         Ok(Box::new(ast::FnCall {
             module_prefix: None,
             name: method.expect("should have a method name"),
             vals,
-            expr_prefix: Some(expr_unit.inner),
+            receiver,
         }))
     }
 
