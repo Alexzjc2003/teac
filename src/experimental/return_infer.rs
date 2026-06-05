@@ -60,6 +60,7 @@ use indexmap::IndexMap;
 
 use crate::ast;
 use crate::common::pass::ModulePass;
+use crate::ir::compose_var_decl_dtype;
 use crate::ir::compose_var_def_dtype;
 use crate::ir::module::{IrGenerator, Registry};
 use crate::ir::types::Dtype;
@@ -74,8 +75,12 @@ use crate::ir::Error;
 pub(crate) struct ReturnInferPass;
 
 impl ModulePass for ReturnInferPass {
-    fn run(&self, gen: &mut IrGenerator<'_>) -> Result<(), Error> {
-        resolve_return_types(&mut gen.registry, &gen.input.elements, &gen.module.global_list)
+    fn run(&self, r#gen: &mut IrGenerator<'_>) -> Result<(), Error> {
+        resolve_return_types(
+            &mut r#gen.registry,
+            &r#gen.input.elements,
+            &r#gen.module.global_list,
+        )
     }
 }
 
@@ -171,7 +176,21 @@ impl UnionFind {
         //
         // The core invariant you are maintaining: **every equivalence class
         // has at most one concrete type**.
-        todo!("asmt-2 §3.3: UnionFind::bind")
+        // todo!("asmt-2 §3.3: UnionFind::bind")
+
+        let root = self.find(x);
+        match &self.concrete[root] {
+            Some(existing) if *existing != dtype => Err(Error::TypeMismatch {
+                symbol: symbol.to_string(),
+                expected: existing.clone(),
+                actual: dtype,
+            }),
+            Some(_) => Ok(()),
+            None => {
+                self.concrete[root] = Some(dtype);
+                Ok(())
+            }
+        }
     }
 
     /// Merge the equivalence classes containing `a` and `b` (union by rank).
@@ -203,7 +222,39 @@ impl UnionFind {
         //      bump its rank by 1.
         //   4. Write the merged concrete binding into the chosen root's
         //      slot; the other slot is unused from now on.
-        todo!("asmt-2 §3.3: UnionFind::union")
+        // todo!("asmt-2 §3.3: UnionFind::union")
+
+        let (ra, rb) = (self.find(a), self.find(b));
+        if ra == rb {
+            return Ok(());
+        }
+        let merged = match (&self.concrete[ra], &self.concrete[rb]) {
+            (None, None) => None,
+            (None, Some(t)) => Some(t.clone()),
+            (Some(t), None) => Some(t.clone()),
+            (Some(ta), Some(tb)) if ta == tb => return Ok(()),
+            (Some(ta), Some(tb)) => {
+                return Err(Error::TypeMismatch {
+                    symbol: symbol.to_string(),
+                    expected: ta.clone(),
+                    actual: tb.clone(),
+                });
+            }
+        };
+
+        let (lower, higher) = match (self.rank[ra], self.rank[rb]) {
+            (rank_a, rank_b) if rank_a < rank_b => (ra, rb),
+            (rank_a, rank_b) if rank_a == rank_b => {
+                self.rank[ra] += 1;
+                (rb, ra)
+            }
+            (rank_a, rank_b) => (rb, ra),
+        };
+
+        self.parent[lower] = higher;
+        self.concrete[higher] = merged;
+
+        Ok(())
     }
 
     /// Return the concrete type currently bound to `x`'s equivalence class,
@@ -216,7 +267,10 @@ impl UnionFind {
         // Return `self.concrete[find(x)].clone()`.  Make sure to go through
         // `find` so that path compression is triggered and the answer
         // reflects all unions performed so far.
-        todo!("asmt-2 §3.3: UnionFind::resolve")
+        // todo!("asmt-2 §3.3: UnionFind::resolve")
+
+        let root = self.find(x);
+        self.concrete[root].clone()
     }
 }
 
@@ -243,7 +297,20 @@ fn unify(uf: &mut UnionFind, a: &Ty, b: &Ty, symbol: &str) -> Result<(), Error> 
     // UnionFind operations do (`Error::TypeMismatch { symbol, expected,
     // actual }`) so the diagnostic stays consistent regardless of which
     // branch fails.
-    todo!("asmt-2 §3.4: unify — three cases")
+    // todo!("asmt-2 §3.4: unify — three cases")
+
+    match (a, b) {
+        (Ty::Concrete(x), Ty::Concrete(y)) if x != y => Err(Error::TypeMismatch {
+            symbol: symbol.to_string(),
+            expected: x.clone(),
+            actual: y.clone(),
+        }),
+        (Ty::Concrete(_), Ty::Concrete(_)) => Ok(()),
+        (Ty::Concrete(c), Ty::Var(v)) | (Ty::Var(v), Ty::Concrete(c)) => {
+            uf.bind(*v, c.clone(), symbol)
+        }
+        (Ty::Var(x), Ty::Var(y)) => uf.union(*x, *y, symbol),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -286,11 +353,23 @@ pub(crate) fn resolve_return_types(
     // -----------------------------------------------------------------------
     let mut pending_returns: HashMap<String, TypeId> = HashMap::new();
     for elem in elements {
-        if let ast::ProgramElementInner::FnDef(fn_def) = &elem.inner {
-            if fn_def.fn_decl.return_dtype.is_none() {
-                let id = uf.fresh();
-                pending_returns.insert(fn_def.fn_decl.identifier.clone(), id);
+        match &elem.inner {
+            ast::ProgramElementInner::FnDef(fn_def) => {
+                if fn_def.fn_decl.return_dtype.is_none() {
+                    let id = uf.fresh();
+                    pending_returns.insert(fn_def.fn_decl.identifier.clone(), id);
+                }
             }
+            ast::ProgramElementInner::ImplDef(impl_def) => {
+                for fn_def in &impl_def.member_funcs {
+                    let id = uf.fresh();
+                    pending_returns.insert(
+                        format!("{}.{}", impl_def.identifier, fn_def.fn_decl.identifier),
+                        id,
+                    );
+                }
+            }
+            _ => {}
         }
     }
 
@@ -328,7 +407,49 @@ pub(crate) fn resolve_return_types(
     //   Conflicts (e.g. `type_infer_5`: both `return;` and `return t;`
     //   in one body) surface inside `unify` during Phase 2; this
     //   phase does not need any extra conflict checks.
-    todo!("asmt-2 §4.3: collect + resolve")
+    // todo!("asmt-2 §4.3: collect + resolve")
+
+    // collect
+    for elem in elements {
+        match &elem.inner {
+            ast::ProgramElementInner::FnDef(fn_def) => {
+                collect_constraints(registry, globals, &pending_returns, &mut uf, fn_def)?;
+            }
+            ast::ProgramElementInner::ImplDef(impl_def) => {
+                for fn_def in &impl_def.member_funcs {
+                    collect_constraints(registry, globals, &pending_returns, &mut uf, fn_def)?;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // resolve
+    for (name, type_id) in pending_returns {
+        let dtype = uf.resolve(type_id);
+        match dtype {
+            None => {
+                registry
+                    .function_types
+                    .entry(name)
+                    .and_modify(|func_type| func_type.return_dtype = Dtype::Void);
+            }
+            Some(d @ (Dtype::I32 | Dtype::F32 | Dtype::Void)) => {
+                registry
+                    .function_types
+                    .entry(name)
+                    .and_modify(|func_type| func_type.return_dtype = d);
+            }
+            Some(d) => {
+                return Err(Error::UnsupportedReturnType {
+                    symbol: name,
+                    dtype: d,
+                })
+            }
+        }
+    }
+
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -424,6 +545,7 @@ impl Collector<'_> {
             ast::CodeBlockStmtInner::Assignment(s) => self.process_assignment(s),
             ast::CodeBlockStmtInner::If(s) => self.process_if(s),
             ast::CodeBlockStmtInner::While(s) => self.process_while(s),
+            ast::CodeBlockStmtInner::For(s) => self.process_for(s),
             ast::CodeBlockStmtInner::Call(s) => {
                 self.type_of_fn_call(&s.fn_call)?;
                 Ok(())
@@ -450,18 +572,22 @@ impl Collector<'_> {
         // Untyped scalars are left out of the env: inferring their type
         // is Pass 3's job, and their first assignment will publish a
         // concrete binding (see `process_assignment`).
-        let ty = match (&decl.type_specifier, &decl.inner) {
-            (Some(ts), ast::VarDeclInner::Scalar) => Some(Ty::concrete(Dtype::from(ts))),
-            (Some(ts), ast::VarDeclInner::Array(arr)) => Some(Ty::concrete(Dtype::array_of(
-                Dtype::from(ts),
-                arr.len,
-            ))),
-            (None, ast::VarDeclInner::Array(arr)) => Some(Ty::concrete(Dtype::array_of(
-                Dtype::I32,
-                arr.len,
-            ))),
-            (None, ast::VarDeclInner::Scalar) => None,
-        };
+        // let ty = match (&decl.type_specifier, &decl.inner) {
+        //     (Some(ts), ast::VarDeclInner::Scalar) => Some(Ty::concrete(Dtype::from(ts))),
+        //     (Some(ts), ast::VarDeclInner::Array(arr)) => {
+        //         Some(Ty::concrete(Dtype::array_of(Dtype::from(ts), arr.len)))
+        //     }
+        //     (None, ast::VarDeclInner::Array(arr)) => {
+        //         unreachable!()
+        //         // Some(Ty::concrete(Dtype::array_of(Dtype::I32, arr.len)))
+        //     }
+        //     (None, ast::VarDeclInner::Scalar) => None,
+        // };
+        let ty = decl
+            .type_specifier
+            .as_ref()
+            .map(|ts| Ty::concrete(compose_var_decl_dtype(Dtype::from(ts), &decl.inner)));
+
         if let Some(ty) = ty {
             self.env.insert(decl.identifier.clone(), ty);
         }
@@ -499,7 +625,32 @@ impl Collector<'_> {
         // educational point is: a declared type on the LHS becomes a
         // `unify(lhs, rhs)` constraint rather than a direct equality
         // check, which is the only change from `type_infer.rs`'s R2 rule.
-        todo!("asmt-2: process_var_def")
+        // todo!("asmt-2: process_var_def")
+
+        match (&def.type_specifier, &def.inner) {
+            (None, ast::VarDefInner::Scalar(scalar)) => {
+                let rhs = self.type_of_right_val(&scalar.val)?;
+                self.env.insert(def.identifier.clone(), rhs);
+            }
+            (None, ast::VarDefInner::Array(array)) => {
+                unreachable!()
+            }
+            (Some(ts), ast::VarDefInner::Scalar(scalar)) => {
+                let lhs = Ty::concrete(Dtype::from(ts));
+                let rhs = self.type_of_right_val(&scalar.val)?;
+                unify(self.uf, &lhs, &rhs, def.identifier.as_str())?;
+                self.env.insert(def.identifier.clone(), lhs);
+            }
+            (Some(ts), ast::VarDefInner::Array(array)) => {
+                let lhs = Ty::concrete(Dtype::from(ts));
+                self.check_array_initializer(&array.initializer)?;
+                let dtype = compose_var_def_dtype(Dtype::from(ts), &def.inner);
+                self.env.insert(def.identifier.clone(), Ty::concrete(dtype));
+                // I have no idea why we don't unify here.
+            }
+        }
+
+        Ok(())
     }
 
     fn check_array_initializer(&mut self, init: &ast::ArrayInitializer) -> Result<(), Error> {
@@ -548,6 +699,34 @@ impl Collector<'_> {
         Ok(())
     }
 
+    fn process_range_bound(&mut self, range_bound: &ast::RangeBound) -> Result<(), Error> {
+        match range_bound {
+            ast::RangeBound::ArithExpr(arith_expr) => {
+                let dtype = self.type_of_arith_expr(arith_expr)?;
+                unify(
+                    self.uf,
+                    &Ty::concrete(Dtype::I32),
+                    &dtype,
+                    format!("{arith_expr}").as_str(),
+                )
+            }
+            ast::RangeBound::FnCall(fn_call) => {
+                let dtype = self.type_of_fn_call(fn_call)?;
+                unify(
+                    self.uf,
+                    &Ty::concrete(Dtype::I32),
+                    &dtype,
+                    fn_call.name.as_str(),
+                )
+            }
+            ast::RangeBound::Num(_) => Ok(()),
+            ast::RangeBound::Id(id) => {
+                let dtype = self.resolve_variable(id.as_str())?;
+                unify(self.uf, &Ty::concrete(Dtype::I32), &dtype, id.as_str())
+            }
+        }
+    }
+
     // -----------------------------------------------------------------------
     // Branching
     // -----------------------------------------------------------------------
@@ -583,6 +762,22 @@ impl Collector<'_> {
         self.merge_with_body(&body_env)
     }
 
+    fn process_for(&mut self, stmt: &ast::ForStmt) -> Result<(), Error> {
+        // process rangeBound
+        self.process_range_bound(&stmt.start)?;
+        self.process_range_bound(&stmt.end)?;
+
+        let mut body_ctx = self.fork(self.env.clone());
+        // inside for_loop, loop_var should be i32
+        body_ctx
+            .env
+            .insert(stmt.identifier.clone(), Ty::concrete(Dtype::I32));
+        body_ctx.process_stmts(&stmt.stmts)?;
+        let body_env = body_ctx.env;
+
+        self.merge_with_body(&body_env)
+    }
+
     /// Unify the two branch environments back into `self.env`.
     ///
     /// Algorithm:
@@ -609,7 +804,18 @@ impl Collector<'_> {
         env_b: &HashMap<String, Ty>,
     ) -> Result<(), Error> {
         // TODO(asmt-2 §3.4): Implement if/else merge via unify.
-        todo!("asmt-2: merge_branches")
+        // todo!("asmt-2: merge_branches")
+
+        for (name, base) in &self.env {
+            if let Some(ty) = env_a.get(name) {
+                unify(self.uf, base, ty, name)?;
+            }
+            if let Some(ty) = env_b.get(name) {
+                unify(self.uf, base, ty, name)?;
+            }
+        }
+
+        Ok(())
     }
 
     /// Unify a while-body environment back into `self.env`.
@@ -624,7 +830,15 @@ impl Collector<'_> {
     #[allow(unused_variables)]
     fn merge_with_body(&mut self, branch_env: &HashMap<String, Ty>) -> Result<(), Error> {
         // TODO(asmt-2 §3.4): Implement while-body merge via unify.
-        todo!("asmt-2: merge_with_body")
+        // todo!("asmt-2: merge_with_body")
+
+        for (name, base) in &self.env {
+            if let Some(ty) = branch_env.get(name) {
+                unify(self.uf, base, ty, name)?;
+            }
+        }
+
+        Ok(())
     }
 
     // -----------------------------------------------------------------------
@@ -650,7 +864,17 @@ impl Collector<'_> {
     #[allow(unused_variables)]
     fn process_return(&mut self, stmt: &ast::ReturnStmt) -> Result<(), Error> {
         // TODO(asmt-2 §4.3): Feed the return expression into α_f.
-        todo!("asmt-2: process_return")
+        // todo!("asmt-2: process_return")
+
+        let ty = match &stmt.val {
+            Some(right_val) => self.type_of_right_val(right_val)?,
+            None => Ty::concrete(Dtype::Void),
+        };
+        if let Some(type_id) = self.return_var {
+            unify(self.uf, &Ty::Var(type_id), &ty, self.fn_name)?
+        }
+
+        Ok(())
     }
 
     // -----------------------------------------------------------------------
@@ -677,13 +901,22 @@ impl Collector<'_> {
                 // operands unify its α against i32.
                 Ok(Ty::concrete(Dtype::I32))
             }
-            ast::ArithExprInner::ExprUnit(unit) => self.type_of_expr_unit(unit),
+            ast::ArithExprInner::CastExpr(expr) => self.type_of_cast_expr(expr),
+        }
+    }
+
+    fn type_of_cast_expr(&mut self, expr: &ast::CastExpr) -> Result<Ty, Error> {
+        if let Some(as_type) = &expr.as_type {
+            Ok(Ty::concrete(Dtype::from(as_type)))
+        } else {
+            self.type_of_expr_unit(&expr.expr_unit)
         }
     }
 
     fn type_of_expr_unit(&mut self, unit: &ast::ExprUnit) -> Result<Ty, Error> {
         match &unit.inner {
             ast::ExprUnitInner::Num(_) => Ok(Ty::concrete(Dtype::I32)),
+            ast::ExprUnitInner::Float(_) => Ok(Ty::concrete(Dtype::F32)),
             ast::ExprUnitInner::Id(id) => self.resolve_variable(id),
             ast::ExprUnitInner::ArithExpr(expr) => self.type_of_arith_expr(expr),
             ast::ExprUnitInner::FnCall(call) => self.type_of_fn_call(call),
@@ -737,7 +970,36 @@ impl Collector<'_> {
     fn type_of_fn_call(&mut self, call: &ast::FnCall) -> Result<Ty, Error> {
         // TODO(asmt-2 §4.3): Return Ty::Var for pending callees,
         // Ty::Concrete for registered ones.
-        todo!("asmt-2: type_of_fn_call")
+        // todo!("asmt-2: type_of_fn_call")
+
+        for right_val in &call.vals {
+            _ = self.type_of_right_val(right_val)?;
+        }
+
+        let qualified_name = if let Some(receiver) = &call.receiver {
+            let ty_receiver = self.type_of_left_val(receiver)?;
+            if let Ty::Concrete(Dtype::Struct { type_name }) = ty_receiver {
+                format!("{}.{}", type_name, call.qualified_name())
+            } else {
+                return Err(Error::TypeNotDetermined {
+                    symbol: call.to_string(),
+                });
+            }
+        } else {
+            call.qualified_name()
+        };
+
+        if let Some(type_id) = self.pending.get(&qualified_name) {
+            Ok(Ty::Var(*type_id))
+        } else if let Some(func_type) = self.registry.function_types.get(&qualified_name) {
+            Ok(Ty::concrete(func_type.return_dtype.clone()))
+        } else {
+            Err(Error::FunctionNotDefined {
+                symbol: qualified_name,
+            })
+        }
+
+        // Ok(Ty::concrete(Dtype::Void))
     }
 
     fn type_of_array_expr(&mut self, expr: &ast::ArrayExpr) -> Result<Ty, Error> {
