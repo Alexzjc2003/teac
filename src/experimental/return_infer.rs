@@ -806,13 +806,12 @@ impl Collector<'_> {
         // TODO(asmt-2 §3.4): Implement if/else merge via unify.
         // todo!("asmt-2: merge_branches")
 
-        for (name, base) in &self.env {
-            if let Some(ty) = env_a.get(name) {
-                unify(self.uf, base, ty, name)?;
-            }
-            if let Some(ty) = env_b.get(name) {
-                unify(self.uf, base, ty, name)?;
-            }
+        for (name, base) in &mut self.env {
+            let ty_a = env_a.get(name).unwrap_or(base);
+            let ty_b = env_b.get(name).unwrap_or(base);
+            unify(self.uf, ty_a, ty_b, name)?;
+            unify(self.uf, base, ty_a, name)?;
+            // *base = ty_a.clone();
         }
 
         Ok(())
