@@ -78,6 +78,7 @@ pub(crate) use crate::experimental::ReturnInferPass;
 // submodules directly.  Not part of the public `ir` API.
 #[cfg(feature = "return-type-inference")]
 pub(crate) use gen::conversions::compose_var_def_dtype;
+pub(crate) use gen::conversions::compose_var_decl_dtype;
 
 /// Install teac's default module-level pass pipeline on `gen`.
 ///

@@ -27,8 +27,15 @@ impl IrGenerator<'_> {
     pub fn handle_arith_expr_static(expr: &ast::ArithExpr) -> Result<i32, Error> {
         match &expr.inner {
             ast::ArithExprInner::ArithBiOpExpr(expr) => Self::handle_arith_biop_expr_static(expr),
-            ast::ArithExprInner::ExprUnit(unit) => Self::handle_expr_unit_static(unit),
+            ast::ArithExprInner::CastExpr(expr) => Self::handle_cast_expr_static(expr),
         }
+    }
+
+    /// Statically evaluates a cast expression.
+    /// 
+    /// For now, we just evaluate the underlying expression unit
+    pub fn handle_cast_expr_static(expr: &ast::CastExpr) -> Result<i32, Error> {
+        Self::handle_expr_unit_static(&expr.expr_unit)
     }
 
     /// Statically evaluates a boolean expression.

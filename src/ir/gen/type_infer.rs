@@ -34,6 +34,7 @@
 //! | R6 | `x = e;` where x is Resolved(T)       | check typeOf(e) = T |
 //! | R7 | `if … else …`                         | process each arm independently, then merge |
 //! | R8 | `while …`                             | process the body once, then merge back |
+//! | R9 | `expr as T`                           | expr -> Resolved(T) |
 //!
 //! ## Boundaries
 //!
@@ -163,6 +164,7 @@ impl TypeInference<'_> {
             ast::CodeBlockStmtInner::Assignment(s) => self.process_assignment(s),
             ast::CodeBlockStmtInner::If(s) => self.process_if(s),
             ast::CodeBlockStmtInner::While(s) => self.process_while(s),
+            ast::CodeBlockStmtInner::For(s) => todo!(),
             ast::CodeBlockStmtInner::Call(s) => self.check_call_args(&s.fn_call),
             ast::CodeBlockStmtInner::Return(s) => self.process_return(s),
             ast::CodeBlockStmtInner::Continue(_)
@@ -418,18 +420,29 @@ impl TypeInference<'_> {
     fn type_of_arith_expr(&self, expr: &ast::ArithExpr) -> Result<Dtype, Error> {
         match &expr.inner {
             ast::ArithExprInner::ArithBiOpExpr(biop) => {
-                self.type_of_arith_expr(&biop.left)?;
-                self.type_of_arith_expr(&biop.right)?;
-                Ok(Dtype::I32)
+                match (
+                    self.type_of_arith_expr(&biop.left)?,
+                    self.type_of_arith_expr(&biop.right)?,
+                ) {
+                    (Dtype::F32, _) | (_, Dtype::F32) => Ok(Dtype::F32),
+                    _ => Ok(Dtype::I32),
+                }
             }
-            ast::ArithExprInner::ExprUnit(unit) => self.type_of_expr_unit(unit),
+            ast::ArithExprInner::CastExpr(expr) => self.type_of_cast_expr(expr),
         }
+    }
+
+    /// Compute tht type of a cast expresson.
+    fn type_of_cast_expr(&self, expr: &ast::CastExpr) -> Result<Dtype, Error> {
+        let orig = self.type_of_expr_unit(&expr.expr_unit)?;
+        Ok(expr.as_type.clone().map_or(orig, Dtype::from))
     }
 
     /// Compute the type of a leaf expression unit.
     fn type_of_expr_unit(&self, unit: &ast::ExprUnit) -> Result<Dtype, Error> {
         match &unit.inner {
             ast::ExprUnitInner::Num(_) => Ok(Dtype::I32),
+            ast::ExprUnitInner::Float(_) => Ok(Dtype::F32),
             ast::ExprUnitInner::Id(id) => self.resolve_variable(id),
             ast::ExprUnitInner::ArithExpr(expr) => self.type_of_arith_expr(expr),
             ast::ExprUnitInner::FnCall(call) => self.type_of_fn_call(call),

@@ -83,8 +83,17 @@ pub enum Error {
     #[error("Invalid break instruction")]
     InvalidBreakInst,
 
+    #[error("Incompatible comparison types: {left} and {right}")]
+    IncompatibleComType { left: Dtype, right: Dtype },
+
     #[error("Function '{symbol}' has unsupported return type '{dtype}'")]
     UnsupportedReturnType { symbol: String, dtype: Dtype },
+
+    #[error("Arith Expr '{arith_expr}' has unsupported result type '{dtype}'")]
+    UnsupportedArithExprType {
+        arith_expr: ast::ArithExpr,
+        dtype: Dtype,
+    },
 
     #[error("Struct type '{member_type}' used in struct '{struct_name}' is not defined")]
     UndefinedStructMemberType {

@@ -8,7 +8,7 @@
 
 use super::error::Error;
 use super::module::Registry;
-use super::stmt::{ArithBinOp, CmpPredicate, Stmt};
+use super::stmt::{ArithBinOp, CmpPredicate, FCmpPredicate, FloatBinOp, Stmt};
 use super::types::Dtype;
 use super::value::{GlobalDef, GlobalRef, Local, LocalId, Operand};
 use indexmap::IndexMap;
@@ -286,10 +286,22 @@ impl FunctionGenerator<'_> {
         self.irs.push(Stmt::as_biop(op, left, right, dst));
     }
 
+    /// Emits a float binary operation (`op`) on `left` and `right`, storing
+    /// the result in `dst`.
+    pub fn emit_fbiop(&mut self, op: FloatBinOp, left: Operand, right: Operand, dst: Operand) {
+        self.irs.push(Stmt::as_fbiop(op, left, right, dst));
+    }
+
     /// Emits an integer comparison instruction using predicate `op` on `left` and
     /// `right`, storing the boolean result in `dst`.
     pub fn emit_cmp(&mut self, op: CmpPredicate, left: Operand, right: Operand, dst: Operand) {
         self.irs.push(Stmt::as_cmp(op, left, right, dst));
+    }
+
+    /// Emits a float comparison instruction using predicate `op` on `left` and
+    /// `right`, storing the boolean result in `dst`.
+    pub fn emit_fcmp(&mut self, op: FCmpPredicate, left: Operand, right: Operand, dst: Operand) {
+        self.irs.push(Stmt::as_fcmp(op, left, right, dst));
     }
 
     /// Emits a conditional branch instruction that jumps to `true_label` when `cond`
@@ -320,5 +332,15 @@ impl FunctionGenerator<'_> {
     /// Emits a return instruction, optionally carrying a return value `val`.
     pub fn emit_return(&mut self, val: Option<Operand>) {
         self.irs.push(Stmt::as_return(val));
+    }
+
+    /// Emits a cast instruction, from src si(i32) to dst fp(float).
+    pub fn emit_sitofp(&mut self, src: Operand, dst: Operand) {
+        self.irs.push(Stmt::as_sitofp(src, dst));
+    }
+
+    /// Emits a cast instruction, from src fp(float) to dst si(i32).
+    pub fn emit_fptosi(&mut self, src: Operand, dst: Operand) {
+        self.irs.push(Stmt::as_fptosi(src, dst));
     }
 }

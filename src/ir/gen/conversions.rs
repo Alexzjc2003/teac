@@ -66,7 +66,11 @@ impl From<ast::TypeSpecifier> for Dtype {
 impl From<&ast::TypeSpecifier> for Dtype {
     fn from(a: &ast::TypeSpecifier) -> Self {
         match &a.inner {
-            ast::TypeSpecifierInner::BuiltIn(_) => Self::I32,
+            ast::TypeSpecifierInner::Array(_) => todo!(),
+            ast::TypeSpecifierInner::BuiltIn(built_in) => match built_in {
+                ast::BuiltIn::Int => Self::I32,
+                ast::BuiltIn::Float => Self::F32,
+            },
             ast::TypeSpecifierInner::Composite(name) => Self::Struct {
                 type_name: name.clone(),
             },
