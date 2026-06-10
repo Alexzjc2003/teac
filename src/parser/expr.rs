@@ -319,7 +319,7 @@ impl<'a> ParseContext<'a> {
 
         for inner in pairs {
             if inner.as_rule() == Rule::type_spec {
-                let as_type = self.parse_type_spec(pair)?;
+                let as_type = self.parse_type_spec(inner)?;
                 return Ok(Box::new(ast::CastExpr { expr_unit, as_type }));
             }
         }
@@ -724,7 +724,10 @@ impl<'a> ParseContext<'a> {
         for inner in &inner_pairs {
             match inner.as_rule() {
                 Rule::expr_suffix => {
-                    receiver = Some(self.parse_expr_suffix(receiver.expect("base should already be parsed"), inner.clone())?)
+                    receiver = Some(self.parse_expr_suffix(
+                        receiver.expect("base should already be parsed"),
+                        inner.clone(),
+                    )?)
                 }
                 Rule::identifier => {
                     if receiver.is_none() {

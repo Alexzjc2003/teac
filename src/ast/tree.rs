@@ -79,7 +79,7 @@ impl DisplayAsTree for Program {
         writeln!(f, "{}Program", tree_indent(indent_levels, is_last))?;
         // Build the indentation context for children.
         let mut new_indent = indent_levels.to_vec();
-        new_indent.push(!is_last);
+        new_indent.push(is_last);
         let last_index = self.elements.len().saturating_sub(1);
         for (i, elem) in self.elements.iter().enumerate() {
             elem.fmt_tree(f, &new_indent, i == last_index)?;
@@ -116,7 +116,7 @@ impl DisplayAsTree for VarDeclStmt {
     ) -> Result<(), Error> {
         writeln!(f, "{}VarDeclStmt", tree_indent(indent_levels, is_last))?;
         // The inner node is always the single (last) child.
-        self.inner.fmt_tree(f, indent_levels, true)
+        self.inner.fmt_tree(f, indent_levels, false)
     }
 }
 
@@ -129,9 +129,11 @@ impl DisplayAsTree for VarDeclStmtInner {
         indent_levels: &[bool],
         is_last: bool,
     ) -> Result<(), Error> {
+        let mut new_indent = indent_levels.to_vec();
+        new_indent.push(is_last);
         match self {
-            VarDeclStmtInner::Decl(v) => v.fmt_tree(f, indent_levels, is_last),
-            VarDeclStmtInner::Def(d) => d.fmt_tree(f, indent_levels, is_last),
+            VarDeclStmtInner::Decl(v) => v.fmt_tree(f, &new_indent, true),
+            VarDeclStmtInner::Def(d) => d.fmt_tree(f, &new_indent, true),
         }
     }
 }
@@ -208,7 +210,7 @@ impl DisplayAsTree for FnDecl {
         if let Some(params) = &self.param_decl {
             // Extend the indentation context for the parameter subtree.
             let mut new_indent = indent_levels.to_vec();
-            new_indent.push(!is_last);
+            new_indent.push(is_last);
             writeln!(f, "{}Params:", tree_indent(&new_indent, false))?;
             params.decls.fmt_tree(f, &new_indent, true)?;
         }
@@ -243,7 +245,7 @@ impl DisplayAsTree for FnDef {
             self.fn_decl.identifier
         )?;
         let mut new_indent = indent_levels.to_vec();
-        new_indent.push(!is_last);
+        new_indent.push(is_last);
         self.stmts.fmt_tree(f, &new_indent, true)
     }
 }
@@ -255,13 +257,16 @@ impl DisplayAsTree for ImplDef {
         f: &mut Formatter<'_>,
         indent_levels: &[bool],
         is_last: bool,
-    ) -> Result<(), Error>
-    {
+    ) -> Result<(), Error> {
         let mut new_indent = indent_levels.to_vec();
-        new_indent.push(!is_last);
-        
-        writeln!(f, "{}Impl {}:", tree_indent(&new_indent, false), self.identifier)?;
-        
+        new_indent.push(is_last);
+        writeln!(
+            f,
+            "{}Impl {}:",
+            tree_indent(&new_indent, false),
+            self.identifier
+        )?;
+
         let last_index = self.member_funcs.len().saturating_sub(1);
         for (i, def) in self.member_funcs.iter().enumerate() {
             def.fmt_tree(f, &new_indent, i == last_index)?;
@@ -281,7 +286,12 @@ impl DisplayAsTree for VarDef {
     ) -> Result<(), Error> {
         let prefix = tree_indent(indent_levels, is_last);
         match &self.inner {
-            VarDefInner::Scalar(s) => writeln!(f, "{}{} = {}", prefix, self.identifier, s.val),
+            VarDefInner::Scalar(s) => {
+                writeln!(f, "{}{} = {}", prefix, self.identifier, s.val)?;
+                let mut new_indent = indent_levels.to_vec();
+                new_indent.push(is_last);
+                s.val.fmt_tree(f, &new_indent, is_last)
+            }
             VarDefInner::Array(a) => match &a.initializer {
                 ArrayInitializer::ExplicitList(vals) => {
                     // Print the debug representation of all explicit values.
@@ -692,7 +702,7 @@ impl DisplayAsTree for CastExpr {
         let mut new_indent = indent_levels.to_vec();
         new_indent.push(is_last);
         if let Some(as_type) = &self.as_type {
-            self.expr_unit.fmt_tree(f, &new_indent, is_last)?;
+            self.expr_unit.fmt_tree(f, &new_indent, false)?;
             writeln!(f, "{}as {}", tree_indent(&new_indent, true), as_type)
         } else {
             self.expr_unit.fmt_tree(f, &new_indent, true)
