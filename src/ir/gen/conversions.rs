@@ -66,7 +66,10 @@ impl From<ast::TypeSpecifier> for Dtype {
 impl From<&ast::TypeSpecifier> for Dtype {
     fn from(a: &ast::TypeSpecifier) -> Self {
         match &a.inner {
-            ast::TypeSpecifierInner::Array(_) => todo!(),
+            ast::TypeSpecifierInner::Array(array) => Self::Array {
+                element: Box::new(Self::from(array.type_spec.as_ref())),
+                length: Some(array.size),
+            },
             ast::TypeSpecifierInner::BuiltIn(built_in) => match built_in {
                 ast::BuiltIn::Int => Self::I32,
                 ast::BuiltIn::Float => Self::F32,
