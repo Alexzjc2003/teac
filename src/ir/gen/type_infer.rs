@@ -34,7 +34,8 @@
 //! | R6 | `x = e;` where x is Resolved(T)       | check typeOf(e) = T |
 //! | R7 | `if … else …`                         | process each arm independently, then merge |
 //! | R8 | `while …`                             | process the body once, then merge back |
-//! | R9 | `expr as T`                           | expr -> Resolved(T) |
+//! | R9 | `while …`                             | process the body once, then merge back |
+//! | R10| `expr as T`                           | expr -> Resolved(T) |
 //!
 //! ## Boundaries
 //!
@@ -164,7 +165,7 @@ impl TypeInference<'_> {
             ast::CodeBlockStmtInner::Assignment(s) => self.process_assignment(s),
             ast::CodeBlockStmtInner::If(s) => self.process_if(s),
             ast::CodeBlockStmtInner::While(s) => self.process_while(s),
-            ast::CodeBlockStmtInner::For(s) => todo!(),
+            ast::CodeBlockStmtInner::For(s) => self.process_for(s),
             ast::CodeBlockStmtInner::Call(s) => self.check_call_args(&s.fn_call),
             ast::CodeBlockStmtInner::Return(s) => self.process_return(s),
             ast::CodeBlockStmtInner::Continue(_)
@@ -291,6 +292,22 @@ impl TypeInference<'_> {
         Ok(())
     }
 
+    fn process_range_bound(&mut self, range_bound: &ast::RangeBound) -> Result<(), Error> {        
+        match range_bound {
+            ast::RangeBound::ArithExpr(arith_expr) => {
+                self.type_of_arith_expr(arith_expr)?;
+            }
+            ast::RangeBound::FnCall(fn_call) => {
+                self.type_of_fn_call(fn_call)?;
+            }
+            ast::RangeBound::Num(_) => {},
+            ast::RangeBound::Id(id) => {
+                self.resolve_variable(id.as_str())?;
+            }
+        }
+        Ok(())
+    }
+
     // -----------------------------------------------------------------------
     // Branching (if/else)
     // -----------------------------------------------------------------------
@@ -329,6 +346,23 @@ impl TypeInference<'_> {
 
         self.merge_env_single(&body_env)?;
         Ok(())
+    }
+
+    /// R9: for merging.
+    fn process_for(&mut self, stmt: &ast::ForStmt) -> Result<(), Error> {
+        // process rangeBound
+        self.process_range_bound(&stmt.start)?;
+        self.process_range_bound(&stmt.end)?;
+
+        let mut body_ctx = self.fork(self.env.clone());
+        // inside for_loop, loop_var should be i32
+        body_ctx
+            .env
+            .insert(stmt.identifier.clone(), VarState::Resolved(Dtype::I32));
+        body_ctx.process_stmts(&stmt.stmts)?;
+        let body_env = body_ctx.env;
+
+        self.merge_env_single(&body_env)
     }
 
     // -----------------------------------------------------------------------

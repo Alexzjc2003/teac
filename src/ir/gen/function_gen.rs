@@ -6,10 +6,13 @@
 //! continue), arithmetic and boolean expressions, array and struct member
 //! access, and function calls.
 
-use crate::ast::{self, ArrayInitializer, AssignmentStmt, RightValList};
+use crate::ast::BoolExprInner::BoolUnit;
+use crate::ast::{self, ArrayInitializer, AssignmentStmt, RangeBound, RightValList};
 use crate::ir::function::{BlockLabel, FunctionGenerator};
 use crate::ir::gen::conversions::{compose_var_decl_dtype, compose_var_def_dtype};
-use crate::ir::stmt::{ArithBinOp, CmpPredicate, FCmpPredicate, FloatBinOp, StmtInner};
+use crate::ir::stmt::{
+    ArithBinOp, CmpPredicate, FCmpPredicate, FloatBinOp, PhiStmt, Stmt, StmtInner,
+};
 use crate::ir::types::Dtype;
 use crate::ir::value::{Local, Operand};
 use crate::ir::Error;
@@ -132,10 +135,7 @@ impl FunctionGenerator<'_> {
             ast::CodeBlockStmtInner::Call(s) => self.handle_call_stmt(s),
             ast::CodeBlockStmtInner::If(s) => self.handle_if_stmt(s, con_label, bre_label),
             ast::CodeBlockStmtInner::While(s) => self.handle_while_stmt(s),
-            ast::CodeBlockStmtInner::For(s) => {
-                s;
-                todo!()
-            }
+            ast::CodeBlockStmtInner::For(s) => self.handle_for_stmt(s),
             ast::CodeBlockStmtInner::Return(s) => self.handle_return_stmt(s),
             ast::CodeBlockStmtInner::Continue(_) => self.handle_continue_stmt(con_label),
             ast::CodeBlockStmtInner::Break(_) => self.handle_break_stmt(bre_label),
@@ -432,6 +432,92 @@ impl FunctionGenerator<'_> {
         self.emit_jump(test_label);
 
         self.emit_label(false_label);
+        Ok(())
+    }
+
+    /// Lowers a `for` loop into branching IR.
+    ///
+    /// Structure:
+    /// ```text
+    ///   entry → init_label → test_label ←── back-edge
+    ///                             ↓ true        ↓ false
+    ///                        incre_label    false_label
+    /// ```
+    /// `continue` inside the body targets `incre_label`; `break` targets `false_label`.
+    pub fn handle_for_stmt(&mut self, stmt: &ast::ForStmt) -> Result<(), Error> {
+        let init_label = self.alloc_basic_block();
+        let test_label = self.alloc_basic_block();
+        let true_label = self.alloc_basic_block();
+        let false_label = self.alloc_basic_block();
+        let incr_label = self.alloc_basic_block();
+
+        let loop_var_test = Operand::from(self.fresh_local(Dtype::I32));
+        let loop_var_incr_l = Operand::from(self.fresh_local(Dtype::I32));
+        let loop_var_incr_s = Operand::from(self.fresh_local(Dtype::I32));
+        let loop_bool = Operand::from(self.fresh_local(Dtype::I1));
+
+        // Jump unconditionally into the init from the predecessor block.
+        self.emit_jump(init_label.clone());
+
+        // Emit the init block
+        self.emit_label(init_label.clone());
+
+        let start = self.handle_range_bound(&stmt.start)?;
+        let end = self.handle_range_bound(&stmt.end)?;
+        let loop_var = self.allocate_pointer_local(Dtype::I32);
+        self.irs
+            .push(Stmt::as_store(start, Operand::Local(loop_var.clone())));
+
+        self.enter_scope();
+        self.insert_scoped_local(&stmt.identifier, loop_var.clone())?;
+
+        self.emit_jump(test_label.clone());
+
+        // Emit the loop condition test.
+        self.emit_label(test_label.clone());
+        self.irs.push(Stmt::as_load(
+            loop_var_test.clone(),
+            Operand::Local(loop_var.clone()),
+        ));
+        self.irs.push(Stmt::as_cmp(
+            CmpPredicate::Slt,
+            loop_var_test.clone(),
+            end.clone(),
+            loop_bool.clone(),
+        ));
+        self.irs.push(Stmt::as_cjump(
+            loop_bool,
+            true_label.clone(),
+            false_label.clone(),
+        ));
+
+        // Loop body; `continue` → incr_label, `break` → false_label.
+        self.emit_label(true_label);
+        for s in &stmt.stmts {
+            self.handle_block(s, Some(&incr_label), Some(&false_label))?;
+        }
+        self.irs.push(Stmt::as_jump(incr_label.clone()));
+
+        self.emit_label(incr_label);
+
+        self.irs.push(Stmt::as_load(
+            loop_var_incr_l.clone(),
+            Operand::Local(loop_var.clone()),
+        ));
+        self.irs.push(Stmt::as_biop(
+            ArithBinOp::Add,
+            Operand::from(1),
+            loop_var_incr_l,
+            loop_var_incr_s.clone(),
+        ));
+        self.irs
+            .push(Stmt::as_store(loop_var_incr_s, Operand::Local(loop_var)));
+        // Back-edge: jump back to the loop condition.
+        self.emit_jump(test_label);
+
+        self.exit_scope();
+        self.emit_label(false_label);
+
         Ok(())
     }
 
@@ -929,6 +1015,86 @@ impl FunctionGenerator<'_> {
                 self.handle_bool_unit(&expr.cond, false_label, true_label)
             }
         }
+    }
+
+    /// Lowers a range bound.
+    fn handle_range_bound(&mut self, bound: &RangeBound) -> Result<Operand, Error> {
+        let bound = match bound {
+            RangeBound::ArithExpr(expr) => self.handle_arith_expr(expr),
+            RangeBound::FnCall(fn_call) => {
+                let name = fn_call.qualified_name();
+                let return_dtype = &self
+                    .registry
+                    .function_types
+                    .get(&name)
+                    .ok_or_else(|| Error::FunctionNotDefined {
+                        symbol: name.clone(),
+                    })?
+                    .return_dtype;
+
+                // `FunctionType::try_from` whitelists return types to Void/I32.
+                // In expression position, only I32 is usable; a void call in
+                // an expression is a source-level mistake.
+                let res = match return_dtype {
+                    Dtype::I32 => Operand::from(self.fresh_local(Dtype::I32)),
+                    Dtype::F32 => Operand::from(self.fresh_local(Dtype::F32)),
+                    Dtype::Void => {
+                        return Err(Error::TypeMismatch {
+                            symbol: format!("{name} return"),
+                            expected: Dtype::I32,
+                            actual: Dtype::Void,
+                        });
+                    }
+                    other => unreachable!(
+                        "registered function {name} has return type {other} \
+                         which FunctionType::try_from should have rejected"
+                    ),
+                };
+
+                let mut args: Vec<Operand> = Vec::new();
+                for arg in &fn_call.vals {
+                    let rval = self.handle_right_val(arg)?;
+                    args.push(rval);
+                }
+                let link_name = self.resolve_link_name(&name);
+                self.emit_call(link_name, Some(res.clone()), args);
+
+                Ok(res)
+            }
+            RangeBound::Num(n) => Ok(Operand::from(*n)),
+            RangeBound::Id(id) => {
+                let op = self.lookup_variable(id)?;
+                // Arrays cannot be used directly as scalar values.
+                let is_array = matches!(
+                    op.dtype(),
+                    Dtype::Pointer { pointee } if matches!(pointee.as_ref(), Dtype::Array { .. })
+                ) || matches!(op.dtype(), Dtype::Array { .. });
+                if is_array {
+                    return Err(Error::ArrayUsedAsValue { symbol: id.clone() });
+                }
+                Ok(op)
+            }
+        }?;
+
+        let derefered = match bound.dtype() {
+            // Auto-load: dereference addressable scalar pointers (but leave arrays/structs as-is).
+            Dtype::Pointer { pointee }
+                if bound.is_addressable()
+                    && !matches!(pointee.as_ref(), Dtype::Array { .. } | Dtype::Struct { .. }) =>
+            {
+                let dst = Operand::from(self.fresh_local(pointee.as_ref().clone()));
+                self.emit_load(dst.clone(), bound);
+                dst
+            }
+            // Auto-load global i32 values which are stored behind a pointer.
+            Dtype::I32 if matches!(&bound, Operand::Global(_)) => {
+                let dst = Operand::from(self.fresh_local(Dtype::I32));
+                self.emit_load(dst.clone(), bound);
+                dst
+            }
+            _ => bound,
+        };
+        self.coerce_to_i32(derefered)
     }
 
     /// coerce an operand to f32 (from i1/i32), do nothing if already f32
