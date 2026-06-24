@@ -554,7 +554,7 @@ fn test_ir(test_name: &str) {
     let std_c = std_dir.join("std.c");
     let exe = build_dir.join(format!("{test_name}_ir"));
 
-    let clang_output = Command::new("clang")
+    let clang_output = Command::new("clang-15")
         .arg("-Wno-override-module")
         .arg(&ll_path)
         .arg(&std_c)
