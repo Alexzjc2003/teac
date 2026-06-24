@@ -24,10 +24,37 @@ pub struct Registry {
     pub link_names: IndexMap<String, String>,
 }
 
+#[cfg(feature = "dbg-print")]
+impl Registry {
+    pub fn print_function_types(&self) {
+        for (s, t) in &self.function_types {
+            println!(
+                "{}: ({}) -> {}",
+                s,
+                t.arguments
+                    .iter()
+                    .map(|(p, t)| { format!("{}: {}", p, t) })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                t.return_dtype,
+            );
+        }
+    }
+}
+
 /// A compiled module: the top-level container for globals and functions.
 pub struct Module {
     pub global_list: IndexMap<Rc<str>, GlobalDef>,
     pub function_list: IndexMap<String, Function>,
+}
+
+#[cfg(feature = "dbg-print")]
+impl Module {
+    pub fn print_function_list(&self) {
+        for (s, f) in &self.function_list {
+            println!("{s}: {} -> {}", f.identifier, f.link_name)
+        }
+    }
 }
 
 /// Transforms an AST program into IR.

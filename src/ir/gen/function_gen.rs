@@ -6,13 +6,10 @@
 //! continue), arithmetic and boolean expressions, array and struct member
 //! access, and function calls.
 
-use crate::ast::BoolExprInner::BoolUnit;
-use crate::ast::{self, ArrayInitializer, AssignmentStmt, RangeBound, RightValList};
+use crate::ast::{self, ArrayInitializer, AssignmentStmt, RightValList};
 use crate::ir::function::{BlockLabel, FunctionGenerator};
 use crate::ir::gen::conversions::{compose_var_decl_dtype, compose_var_def_dtype};
-use crate::ir::stmt::{
-    ArithBinOp, CmpPredicate, FCmpPredicate, FloatBinOp, PhiStmt, Stmt, StmtInner,
-};
+use crate::ir::stmt::{ArithBinOp, CmpPredicate, FCmpPredicate, FloatBinOp, Stmt, StmtInner};
 use crate::ir::types::Dtype;
 use crate::ir::value::{Local, Operand};
 use crate::ir::Error;
@@ -73,6 +70,17 @@ impl FunctionGenerator<'_> {
             // Allocate a virtual register that carries the incoming argument value.
             let arg_local = self.fresh_local(dtype.clone());
             self.arguments.push(arg_local.clone());
+
+            if *id == "self"
+                && from
+                    .fn_decl
+                    .param_decl
+                    .clone()
+                    .is_some_and(|p| p.param_self_mutable.is_some())
+            {
+                self.local_variables.insert("self".to_string(), arg_local);
+                continue;
+            }
 
             // Allocate a stack slot (pointer to the argument type) for the argument.
             let slot = self.fresh_local(Dtype::ptr_to(dtype.clone()));
@@ -321,8 +329,16 @@ impl FunctionGenerator<'_> {
     /// Evaluates each argument, allocates a temporary for a non-void return
     /// value (which is subsequently discarded), and emits the `call` instruction.
     pub fn handle_call_stmt(&mut self, stmt: &ast::CallStmt) -> Result<(), Error> {
-        let function_name = stmt.fn_call.qualified_name();
+        let function_name = self
+            .function_ids
+            .get(&stmt.fn_call.id)
+            .unwrap_or(&stmt.fn_call.qualified_name())
+            .clone();
+
         let mut args = Vec::new();
+        if let Some(r) = &stmt.fn_call.receiver {
+            args.push(self.handle_left_val(r)?);
+        }
         for arg in &stmt.fn_call.vals {
             let right_val = self.handle_right_val(arg)?;
             args.push(right_val);
@@ -339,6 +355,7 @@ impl FunctionGenerator<'_> {
                 let retval = match &function_type.return_dtype {
                     Dtype::Void => None,
                     Dtype::I32 => Some(Operand::from(self.fresh_local(Dtype::I32))),
+                    Dtype::F32 => Some(Operand::from(self.fresh_local(Dtype::F32))),
                     other => unreachable!(
                         "registered function {function_name} has return type {other} \
                          which FunctionType::try_from should have rejected"
@@ -462,8 +479,8 @@ impl FunctionGenerator<'_> {
         // Emit the init block
         self.emit_label(init_label.clone());
 
-        let start = self.handle_range_bound(&stmt.start)?;
-        let end = self.handle_range_bound(&stmt.end)?;
+        let start = self.handle_expr_unit(&stmt.start)?;
+        let end = self.handle_expr_unit(&stmt.end)?;
         let loop_var = self.allocate_pointer_local(Dtype::I32);
         self.irs
             .push(Stmt::as_store(start, Operand::Local(loop_var.clone())));
@@ -620,11 +637,16 @@ impl FunctionGenerator<'_> {
             }
             ast::ExprUnitInner::ArithExpr(expr) => self.handle_arith_expr(expr),
             ast::ExprUnitInner::FnCall(fn_call) => {
-                let name = fn_call.qualified_name();
+                let function_name = self
+                    .function_ids
+                    .get(&fn_call.id)
+                    .unwrap_or(&fn_call.qualified_name())
+                    .clone();
+
                 let return_dtype = &self
                     .registry
                     .function_types
-                    .get(&name)
+                    .get(&function_name)
                     .ok_or_else(|| Error::InvalidExprUnit {
                         expr_unit: unit.clone(),
                     })?
@@ -642,17 +664,20 @@ impl FunctionGenerator<'_> {
                         });
                     }
                     other => unreachable!(
-                        "registered function {name} has return type {other} \
+                        "registered function {function_name} has return type {other} \
                          which FunctionType::try_from should have rejected"
                     ),
                 };
 
                 let mut args: Vec<Operand> = Vec::new();
+                if let Some(r) = &fn_call.receiver {
+                    args.push(self.handle_left_val(r)?);
+                }
                 for arg in &fn_call.vals {
                     let rval = self.handle_right_val(arg)?;
                     args.push(rval);
                 }
-                let link_name = self.resolve_link_name(&name);
+                let link_name = self.resolve_link_name(&function_name);
                 self.emit_call(link_name, Some(res.clone()), args);
 
                 Ok(res)
@@ -786,6 +811,15 @@ impl FunctionGenerator<'_> {
     fn handle_member_expr(&mut self, expr: &ast::MemberExpr) -> Result<Operand, Error> {
         let s = self.handle_left_val(&expr.struct_id)?;
 
+        // let (s, s_dtype) = match s.dtype() {
+        //     Dtype::Pointer { pointee } if matches!(pointee.as_ref(), Dtype::Pointer { .. }) => {
+        //         let loaded = Operand::from(self.fresh_local(pointee.as_ref().clone()));
+        //         self.emit_load(loaded.clone(), s);
+        //         (loaded.clone(), loaded.dtype().clone())
+        //     }
+        //     _ => (s.clone(), s.dtype().clone()),
+        // };
+        // let type_name = s_dtype
         let type_name = s
             .dtype()
             .struct_type_name()
@@ -1015,86 +1049,6 @@ impl FunctionGenerator<'_> {
                 self.handle_bool_unit(&expr.cond, false_label, true_label)
             }
         }
-    }
-
-    /// Lowers a range bound.
-    fn handle_range_bound(&mut self, bound: &RangeBound) -> Result<Operand, Error> {
-        let bound = match bound {
-            RangeBound::ArithExpr(expr) => self.handle_arith_expr(expr),
-            RangeBound::FnCall(fn_call) => {
-                let name = fn_call.qualified_name();
-                let return_dtype = &self
-                    .registry
-                    .function_types
-                    .get(&name)
-                    .ok_or_else(|| Error::FunctionNotDefined {
-                        symbol: name.clone(),
-                    })?
-                    .return_dtype;
-
-                // `FunctionType::try_from` whitelists return types to Void/I32.
-                // In expression position, only I32 is usable; a void call in
-                // an expression is a source-level mistake.
-                let res = match return_dtype {
-                    Dtype::I32 => Operand::from(self.fresh_local(Dtype::I32)),
-                    Dtype::F32 => Operand::from(self.fresh_local(Dtype::F32)),
-                    Dtype::Void => {
-                        return Err(Error::TypeMismatch {
-                            symbol: format!("{name} return"),
-                            expected: Dtype::I32,
-                            actual: Dtype::Void,
-                        });
-                    }
-                    other => unreachable!(
-                        "registered function {name} has return type {other} \
-                         which FunctionType::try_from should have rejected"
-                    ),
-                };
-
-                let mut args: Vec<Operand> = Vec::new();
-                for arg in &fn_call.vals {
-                    let rval = self.handle_right_val(arg)?;
-                    args.push(rval);
-                }
-                let link_name = self.resolve_link_name(&name);
-                self.emit_call(link_name, Some(res.clone()), args);
-
-                Ok(res)
-            }
-            RangeBound::Num(n) => Ok(Operand::from(*n)),
-            RangeBound::Id(id) => {
-                let op = self.lookup_variable(id)?;
-                // Arrays cannot be used directly as scalar values.
-                let is_array = matches!(
-                    op.dtype(),
-                    Dtype::Pointer { pointee } if matches!(pointee.as_ref(), Dtype::Array { .. })
-                ) || matches!(op.dtype(), Dtype::Array { .. });
-                if is_array {
-                    return Err(Error::ArrayUsedAsValue { symbol: id.clone() });
-                }
-                Ok(op)
-            }
-        }?;
-
-        let derefered = match bound.dtype() {
-            // Auto-load: dereference addressable scalar pointers (but leave arrays/structs as-is).
-            Dtype::Pointer { pointee }
-                if bound.is_addressable()
-                    && !matches!(pointee.as_ref(), Dtype::Array { .. } | Dtype::Struct { .. }) =>
-            {
-                let dst = Operand::from(self.fresh_local(pointee.as_ref().clone()));
-                self.emit_load(dst.clone(), bound);
-                dst
-            }
-            // Auto-load global i32 values which are stored behind a pointer.
-            Dtype::I32 if matches!(&bound, Operand::Global(_)) => {
-                let dst = Operand::from(self.fresh_local(Dtype::I32));
-                self.emit_load(dst.clone(), bound);
-                dst
-            }
-            _ => bound,
-        };
-        self.coerce_to_i32(derefered)
     }
 
     /// coerce an operand to f32 (from i1/i32), do nothing if already f32

@@ -66,8 +66,17 @@ impl Generator for IrGenerator<'_> {
                 ast::ProgramElementInner::StructDef(struct_def) => {
                     self.handle_struct_def(struct_def)?;
                 }
-                ast::ProgramElementInner::ImplDef(impl_def) => todo!()
+                ast::ProgramElementInner::ImplDef(impl_def) => self.handle_impl_def(impl_def)?,
             }
+        }
+
+        #[cfg(feature = "dbg-print")]
+        {
+            println!("+-- Registry function types --+");
+            self.registry.print_function_types();
+            println!("+-- Module function list -----+");
+            self.module.print_function_list();
+            println!("+-----------------------------+");
         }
 
         // Pass 2.5: run every module-level plug-in pass registered by
@@ -85,44 +94,12 @@ impl Generator for IrGenerator<'_> {
         // Pass 3: generate IR bodies for every function definition.
         for elem in &input.elements {
             if let ast::ProgramElementInner::FnDef(fn_def) = &elem.inner {
-                // Run the type inference pass to resolve all local variable
-                // types before IR generation.  The pass sees the same name
-                // environment as `FunctionGenerator` — struct/function types
-                // from the registry plus the module's global variable list —
-                // so every identifier inside the function body resolves
-                // consistently in both passes.
-                let resolved_types =
-                    type_infer::infer_function(&self.registry, &self.module.global_list, fn_def)?;
+                self.generate_fn_def_body(fn_def)?
+            }
 
-                // Use a scoped FunctionGenerator so its temporary state is
-                // dropped before we mutably borrow `self.module` below.
-                let body = {
-                    let mut function_generator = FunctionGenerator::new(
-                        &self.registry,
-                        &self.module.global_list,
-                        resolved_types,
-                    );
-                    function_generator.generate(fn_def)?;
-
-                    FunctionBody {
-                        arguments: function_generator.arguments,
-                        blocks: Self::harvest_function_irs(function_generator.irs),
-                        next_vreg: function_generator.next_vreg,
-                    }
-                };
-
-                // Attach the body to the Function entry created during pass 2.
-                match self
-                    .module
-                    .function_list
-                    .get_mut(&fn_def.fn_decl.identifier)
-                {
-                    Some(f) => f.body = Some(body),
-                    None => {
-                        return Err(Error::FunctionNotDefined {
-                            symbol: fn_def.fn_decl.identifier.clone(),
-                        });
-                    }
+            if let ast::ProgramElementInner::ImplDef(impl_def) = &elem.inner {
+                for fn_def in &impl_def.member_funcs {
+                    self.generate_fn_def_body(fn_def)?
                 }
             }
         }
@@ -546,6 +523,69 @@ impl IrGenerator<'_> {
         self.registry
             .struct_types
             .insert(identifier, StructType { elements });
+
+        Ok(())
+    }
+
+    fn handle_impl_def(&mut self, impl_def: &ast::ImplDef) -> Result<(), Error> {
+        for method in &impl_def.member_funcs {
+            match self.registry.function_types.get(&method.fn_decl.identifier) {
+                None => self.handle_fn_decl(&method.fn_decl, false)?,
+                Some(prior) => {
+                    let def_type = FunctionType::try_from(method.fn_decl.as_ref())?;
+                    if *prior != def_type {
+                        return Err(Error::DeclDefMismatch {
+                            symbol: method.fn_decl.identifier.clone(),
+                        });
+                    }
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    fn generate_fn_def_body(&mut self, fn_def: &ast::FnDef) -> Result<(), Error> {
+        // Run the type inference pass to resolve all local variable
+        // types before IR generation.  The pass sees the same name
+        // environment as `FunctionGenerator` — struct/function types
+        // from the registry plus the module's global variable list —
+        // so every identifier inside the function body resolves
+        // consistently in both passes.
+        let (resolved_types, function_ids) =
+            type_infer::infer_function(&self.registry, &self.module.global_list, fn_def)?;
+
+        // Use a scoped FunctionGenerator so its temporary state is
+        // dropped before we mutably borrow `self.module` below.
+        let body = {
+            let mut function_generator = FunctionGenerator::new(
+                &self.registry,
+                &self.module.global_list,
+                resolved_types,
+                function_ids,
+            );
+            function_generator.generate(fn_def)?;
+
+            FunctionBody {
+                arguments: function_generator.arguments,
+                blocks: Self::harvest_function_irs(function_generator.irs),
+                next_vreg: function_generator.next_vreg,
+            }
+        };
+
+        // Attach the body to the Function entry created during pass 2.
+        match self
+            .module
+            .function_list
+            .get_mut(&fn_def.fn_decl.identifier)
+        {
+            Some(f) => f.body = Some(body),
+            None => {
+                return Err(Error::FunctionNotDefined {
+                    symbol: fn_def.fn_decl.identifier.clone(),
+                });
+            }
+        }
 
         Ok(())
     }

@@ -174,8 +174,10 @@ pub struct FnCall {
     pub name: String,
     /// The list of argument values passed to the function.
     pub vals: RightValList,
-    /// Optional expression unit for member/array access
+    /// Optional receiver for member functions.
     pub receiver: Option<Box<LeftVal>>,
+    /// An id for this fn_call, used for method resolution.
+    pub id: usize,
 }
 
 /// Implementation of helper methods for function calls.

@@ -1,5 +1,4 @@
 use crate::ast;
-use crate::parser::common::parse_num;
 
 use super::common::{get_pos, grammar_error, Pair, ParseResult, Rule};
 use super::ParseContext;
@@ -24,7 +23,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `code_block_stmt` parse-tree node.
-    pub(crate) fn parse_code_block_stmt(&self, pair: Pair) -> ParseResult<Box<ast::CodeBlockStmt>> {
+    pub(crate) fn parse_code_block_stmt(&mut self, pair: Pair) -> ParseResult<Box<ast::CodeBlockStmt>> {
         let pair_for_error = pair.clone();
         for inner in pair.into_inner() {
             match inner.as_rule() {
@@ -96,7 +95,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `assignment_stmt` parse-tree node.
-    fn parse_assignment_stmt(&self, pair: Pair) -> ParseResult<Box<ast::AssignmentStmt>> {
+    fn parse_assignment_stmt(&mut self, pair: Pair) -> ParseResult<Box<ast::AssignmentStmt>> {
         let pair_for_error = pair.clone();
         let mut left_val = None;
         let mut right_val = None;
@@ -125,7 +124,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `call_stmt` parse-tree node.
-    fn parse_call_stmt(&self, pair: Pair) -> ParseResult<Box<ast::CallStmt>> {
+    fn parse_call_stmt(&mut self, pair: Pair) -> ParseResult<Box<ast::CallStmt>> {
         let pair_for_error = pair.clone();
         for inner in pair.into_inner() {
             if inner.as_rule() == Rule::fn_call {
@@ -145,7 +144,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `return_stmt` parse-tree node.
-    fn parse_return_stmt(&self, pair: Pair) -> ParseResult<Box<ast::ReturnStmt>> {
+    fn parse_return_stmt(&mut self, pair: Pair) -> ParseResult<Box<ast::ReturnStmt>> {
         let mut val = None;
 
         for inner in pair.into_inner() {
@@ -172,7 +171,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `if_stmt` parse-tree node.
-    fn parse_if_stmt(&self, pair: Pair) -> ParseResult<Box<ast::IfStmt>> {
+    fn parse_if_stmt(&mut self, pair: Pair) -> ParseResult<Box<ast::IfStmt>> {
         let pair_for_error = pair.clone();
         let mut bool_unit = None;
         let mut if_stmts = Vec::new();
@@ -228,7 +227,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `while_stmt` parse-tree node.
-    fn parse_while_stmt(&self, pair: Pair) -> ParseResult<Box<ast::WhileStmt>> {
+    fn parse_while_stmt(&mut self, pair: Pair) -> ParseResult<Box<ast::WhileStmt>> {
         let pair_for_error = pair.clone();
         let mut bool_unit = None;
         let mut stmts = Vec::new();
@@ -257,7 +256,7 @@ impl<'a> ParseContext<'a> {
         }))
     }
 
-    fn parse_for_stmt(&self, pair: Pair) -> ParseResult<Box<ast::ForStmt>> {
+    fn parse_for_stmt(&mut self, pair: Pair) -> ParseResult<Box<ast::ForStmt>> {
         let pair_for_error = pair.clone();
         let mut identifier = None;
         let mut start = None;
@@ -269,9 +268,9 @@ impl<'a> ParseContext<'a> {
                 Rule::identifier => identifier = Some(inner.as_str().to_string()),
                 Rule::range_bound => {
                     if start.is_none() {
-                        start = Some(self.parse_range_bound(inner)?);
+                        start = Some(self.parse_expr_unit(inner)?);
                     } else {
-                        end = Some(self.parse_range_bound(inner)?);
+                        end = Some(self.parse_expr_unit(inner)?);
                     }
                 }
                 Rule::code_block_stmt => {
@@ -288,39 +287,5 @@ impl<'a> ParseContext<'a> {
             end: end.ok_or_else(|| grammar_error("for.end", &pair_for_error))?,
             stmts,
         }))
-    }
-
-    fn parse_range_bound(&self, pair: Pair) -> ParseResult<Box<ast::RangeBound>> {
-        let pair_for_error = pair.clone();
-        let inner_pairs: Vec<_> = pair.into_inner().collect();
-
-        // Strip parentheses to obtain the meaningful children.
-        let filtered: Vec<_> = inner_pairs
-            .iter()
-            .filter(|p| !matches!(p.as_rule(), Rule::lparen | Rule::rparen))
-            .cloned()
-            .collect();
-
-        for p in filtered {
-            match p.as_rule() {
-                Rule::arith_expr => {
-                    return Ok(Box::new(ast::RangeBound::ArithExpr(
-                        self.parse_arith_expr(p)?,
-                    )));
-                }
-                Rule::fn_call => {
-                    return Ok(Box::new(ast::RangeBound::FnCall(self.parse_fn_call(p)?)));
-                }
-                Rule::num => {
-                    return Ok(Box::new(ast::RangeBound::Num(parse_num(p)?)));
-                }
-                Rule::identifier => {
-                    return Ok(Box::new(ast::RangeBound::Id(p.as_str().to_string())));
-                }
-                _ => {}
-            }
-        }
-
-        Err(grammar_error("range_bound.unknown", &pair_for_error))
     }
 }

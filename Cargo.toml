@@ -11,6 +11,7 @@ float = []
 for-loop = []
 struct-method = []
 multi-dim-array = []
+dbg-print = []
 
 [dependencies]
 anyhow = "1.0.102"

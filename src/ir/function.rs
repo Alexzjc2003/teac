@@ -99,6 +99,8 @@ pub struct FunctionGenerator<'ir> {
     /// For variables declared without an explicit type annotation, this map
     /// provides the inferred concrete type.
     pub resolved_types: HashMap<String, Dtype>,
+    /// Map of function calls to the resolved function.
+    pub function_ids: HashMap<usize, String>,
     /// Map of currently visible local variables, keyed by their source-level name.
     /// Variables are inserted when declared and removed when their enclosing scope
     /// exits.
@@ -134,11 +136,13 @@ impl<'ir> FunctionGenerator<'ir> {
         registry: &'ir Registry,
         global_variables: &'ir IndexMap<Rc<str>, GlobalDef>,
         resolved_types: HashMap<String, Dtype>,
+        function_ids: HashMap<usize, String>
     ) -> Self {
         Self {
             registry,
             global_variables,
             resolved_types,
+            function_ids,
             local_variables: IndexMap::new(),
             scope_locals: Vec::new(),
             irs: Vec::new(),

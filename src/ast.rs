@@ -39,7 +39,7 @@ pub use expr::{
 
 pub use stmt::{
     AssignmentStmt, BreakStmt, CallStmt, CodeBlockStmt, CodeBlockStmtInner, ContinueStmt, ForStmt,
-    IfStmt, NullStmt, RangeBound, ReturnStmt, WhileStmt,
+    IfStmt, NullStmt, ReturnStmt, WhileStmt,
 };
 
 pub use decl::{

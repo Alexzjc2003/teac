@@ -11,7 +11,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `right_val_list` parse-tree node.
-    pub(crate) fn parse_right_val_list(&self, pair: Pair) -> ParseResult<Vec<ast::RightVal>> {
+    pub(crate) fn parse_right_val_list(&mut self, pair: Pair) -> ParseResult<Vec<ast::RightVal>> {
         let mut vals = Vec::new();
         for inner in pair.into_inner() {
             if inner.as_rule() == Rule::right_val {
@@ -29,7 +29,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `right_val` parse-tree node.
-    pub(crate) fn parse_right_val(&self, pair: Pair) -> ParseResult<Box<ast::RightVal>> {
+    pub(crate) fn parse_right_val(&mut self, pair: Pair) -> ParseResult<Box<ast::RightVal>> {
         let pair_for_error = pair.clone();
         for inner in pair.into_inner() {
             match inner.as_rule() {
@@ -58,7 +58,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `bool_expr` parse-tree node.
-    pub(crate) fn parse_bool_expr(&self, pair: Pair) -> ParseResult<Box<ast::BoolExpr>> {
+    pub(crate) fn parse_bool_expr(&mut self, pair: Pair) -> ParseResult<Box<ast::BoolExpr>> {
         let pair_for_error = pair.clone();
         let inner_pairs: Vec<_> = pair.into_inner().collect();
 
@@ -100,7 +100,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `bool_and_term` parse-tree node.
-    fn parse_bool_and_term(&self, pair: Pair) -> ParseResult<Box<ast::BoolExpr>> {
+    fn parse_bool_and_term(&mut self, pair: Pair) -> ParseResult<Box<ast::BoolExpr>> {
         let pair_for_error = pair.clone();
         let inner_pairs: Vec<_> = pair.into_inner().collect();
 
@@ -151,7 +151,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `bool_unit_atom` parse-tree node.
-    fn parse_bool_unit_atom(&self, pair: Pair) -> ParseResult<Box<ast::BoolUnit>> {
+    fn parse_bool_unit_atom(&mut self, pair: Pair) -> ParseResult<Box<ast::BoolUnit>> {
         let pair_for_error = pair.clone();
         let pos = get_pos(&pair);
         let inner_pairs: Vec<_> = pair.into_inner().collect();
@@ -193,7 +193,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `bool_unit_paren` parse-tree node.
-    fn parse_bool_unit_paren(&self, pair: Pair) -> ParseResult<Box<ast::BoolUnit>> {
+    fn parse_bool_unit_paren(&mut self, pair: Pair) -> ParseResult<Box<ast::BoolUnit>> {
         let pair_for_error = pair.clone();
         let pos = get_pos(&pair);
         let inner_pairs: Vec<_> = pair.into_inner().collect();
@@ -222,7 +222,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `bool_comparison` parse-tree node.
-    fn parse_bool_comparison(&self, pair: Pair) -> ParseResult<Box<ast::BoolUnit>> {
+    fn parse_bool_comparison(&mut self, pair: Pair) -> ParseResult<Box<ast::BoolUnit>> {
         let pair_for_error = pair.clone();
         let pos = get_pos(&pair);
         let inner_pairs: Vec<_> = pair.into_inner().collect();
@@ -241,7 +241,7 @@ impl<'a> ParseContext<'a> {
     /// * `context`       – human-readable context label used in error messages.
     /// * `pair_for_error` – original parse-tree node used if an error is raised.
     fn parse_comparison_pair_triple(
-        &self,
+        &mut self,
         pos: usize,
         pairs: &[Pair],
         context: &'static str,
@@ -270,7 +270,7 @@ impl<'a> ParseContext<'a> {
     /// * `op_pair`    – parse-tree node for the comparison operator.
     /// * `right_pair` – parse-tree node for the right `expr_unit`.
     fn parse_comparison_to_bool_unit(
-        &self,
+        &mut self,
         pos: usize,
         left_pair: Pair,
         op_pair: Pair,
@@ -293,7 +293,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `comp_op` parse-tree node.
-    fn parse_comp_op(&self, pair: Pair) -> ParseResult<ast::ComOp> {
+    fn parse_comp_op(&mut self, pair: Pair) -> ParseResult<ast::ComOp> {
         let pair_for_error = pair.clone();
         for inner in pair.into_inner() {
             match inner.as_rule() {
@@ -313,7 +313,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// A cast expression is the upper level of an `expr_unit` node, optionally
     /// followed with a type specifier, indicating the type converting into.
-    pub(crate) fn parse_cast_expr(&self, pair: Pair) -> ParseResult<Box<ast::CastExpr>> {
+    pub(crate) fn parse_cast_expr(&mut self, pair: Pair) -> ParseResult<Box<ast::CastExpr>> {
         let pairs: Vec<_> = pair.clone().into_inner().collect();
         let expr_unit = self.parse_expr_unit(pairs[0].clone())?;
 
@@ -338,7 +338,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `arith_expr` parse-tree node.
-    pub(crate) fn parse_arith_expr(&self, pair: Pair) -> ParseResult<Box<ast::ArithExpr>> {
+    pub(crate) fn parse_arith_expr(&mut self, pair: Pair) -> ParseResult<Box<ast::ArithExpr>> {
         let pair_for_error = pair.clone();
         let inner_pairs: Vec<_> = pair.into_inner().collect();
 
@@ -381,7 +381,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `arith_term` parse-tree node.
-    fn parse_arith_term(&self, pair: Pair) -> ParseResult<Box<ast::ArithExpr>> {
+    fn parse_arith_term(&mut self, pair: Pair) -> ParseResult<Box<ast::ArithExpr>> {
         let pair_for_error = pair.clone();
         let inner_pairs: Vec<_> = pair.into_inner().collect();
 
@@ -431,7 +431,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `arith_add_op` parse-tree node.
-    fn parse_arith_add_op(&self, pair: Pair) -> ParseResult<ast::ArithBiOp> {
+    fn parse_arith_add_op(&mut self, pair: Pair) -> ParseResult<ast::ArithBiOp> {
         let pair_for_error = pair.clone();
         for inner in pair.into_inner() {
             match inner.as_rule() {
@@ -450,7 +450,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `arith_mul_op` parse-tree node.
-    fn parse_arith_mul_op(&self, pair: Pair) -> ParseResult<ast::ArithBiOp> {
+    fn parse_arith_mul_op(&mut self, pair: Pair) -> ParseResult<ast::ArithBiOp> {
         let pair_for_error = pair.clone();
         for inner in pair.into_inner() {
             match inner.as_rule() {
@@ -478,7 +478,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `expr_unit` parse-tree node.
-    pub(crate) fn parse_expr_unit(&self, pair: Pair) -> ParseResult<Box<ast::ExprUnit>> {
+    pub(crate) fn parse_expr_unit(&mut self, pair: Pair) -> ParseResult<Box<ast::ExprUnit>> {
         let pair_for_error = pair.clone();
         let pos = get_pos(&pair);
         let inner_pairs: Vec<_> = pair.into_inner().collect();
@@ -595,7 +595,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `index_expr` parse-tree node.
-    pub(crate) fn parse_index_expr(&self, pair: Pair) -> ParseResult<Box<ast::IndexExpr>> {
+    pub(crate) fn parse_index_expr(&mut self, pair: Pair) -> ParseResult<Box<ast::IndexExpr>> {
         let pair_for_error = pair.clone();
         for inner in pair.into_inner() {
             match inner.as_rule() {
@@ -624,7 +624,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `fn_call` parse-tree node.
-    pub(crate) fn parse_fn_call(&self, pair: Pair) -> ParseResult<Box<ast::FnCall>> {
+    pub(crate) fn parse_fn_call(&mut self, pair: Pair) -> ParseResult<Box<ast::FnCall>> {
         let pair_for_error = pair.clone();
         for inner in pair.into_inner() {
             match inner.as_rule() {
@@ -651,7 +651,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `module_prefixed_call` parse-tree node.
-    fn parse_module_prefixed_call(&self, pair: Pair) -> ParseResult<Box<ast::FnCall>> {
+    fn parse_module_prefixed_call(&mut self, pair: Pair) -> ParseResult<Box<ast::FnCall>> {
         let inner_pairs: Vec<_> = pair.into_inner().collect();
         let mut idents: Vec<String> = Vec::new();
         let mut vals = Vec::new();
@@ -677,6 +677,7 @@ impl<'a> ParseContext<'a> {
             name,
             vals,
             receiver: None,
+            id: self.next_func_id(),
         }))
     }
 
@@ -687,7 +688,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `local_call` parse-tree node.
-    fn parse_local_call(&self, pair: Pair) -> ParseResult<Box<ast::FnCall>> {
+    fn parse_local_call(&mut self, pair: Pair) -> ParseResult<Box<ast::FnCall>> {
         let mut name = String::new();
         let mut vals = Vec::new();
 
@@ -704,6 +705,7 @@ impl<'a> ParseContext<'a> {
             name,
             vals,
             receiver: None,
+            id: self.next_func_id(),
         }))
     }
 
@@ -715,7 +717,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `method_call` parse-tree node.
-    fn parse_method_call(&self, pair: Pair) -> ParseResult<Box<ast::FnCall>> {
+    fn parse_method_call(&mut self, pair: Pair) -> ParseResult<Box<ast::FnCall>> {
         let inner_pairs: Vec<_> = pair.into_inner().collect();
         let mut receiver = None;
         let mut method = None;
@@ -727,7 +729,8 @@ impl<'a> ParseContext<'a> {
                     receiver = Some(self.parse_expr_suffix(
                         receiver.expect("base should already be parsed"),
                         inner.clone(),
-                    )?)
+                    )?);
+                    // println!("{}", receiver.clone().unwrap())
                 }
                 Rule::identifier => {
                     if receiver.is_none() {
@@ -749,7 +752,15 @@ impl<'a> ParseContext<'a> {
             name: method.expect("should have a method name"),
             vals,
             receiver,
+            id: self.next_func_id(),
         }))
+    }
+
+    /// Get next id for func_call
+    fn next_func_id(&mut self) -> usize {
+        let id = self._next_func_id;
+        self._next_func_id += 1;
+        id
     }
 
     /// Parses a `left_val` node into a boxed [`ast::LeftVal`].
@@ -762,7 +773,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `left_val` parse-tree node.
-    pub(crate) fn parse_left_val(&self, pair: Pair) -> ParseResult<Box<ast::LeftVal>> {
+    pub(crate) fn parse_left_val(&mut self, pair: Pair) -> ParseResult<Box<ast::LeftVal>> {
         let pair_for_error = pair.clone();
         let pos = get_pos(&pair);
         let inner_pairs: Vec<_> = pair.into_inner().collect();
@@ -809,7 +820,7 @@ impl<'a> ParseContext<'a> {
     /// * `base`   – the left-value accumulated so far.
     /// * `suffix` – the `expr_suffix` parse-tree node to apply.
     pub(crate) fn parse_expr_suffix(
-        &self,
+        &mut self,
         base: Box<ast::LeftVal>,
         suffix: Pair,
     ) -> ParseResult<Box<ast::LeftVal>> {

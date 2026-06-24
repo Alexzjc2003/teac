@@ -66,7 +66,7 @@ impl<'a> Generator for Parser<'a> {
     /// [`Parser::program`].  Any syntax or structural error is returned as
     /// [`Error`].
     fn generate(&mut self) -> Result<(), Error> {
-        let ctx = ParseContext::new(self.input);
+        let mut ctx = ParseContext::new(self.input);
         self.program = Some(ctx.parse()?);
         Ok(())
     }
@@ -93,12 +93,14 @@ pub(crate) struct ParseContext<'a> {
     #[allow(dead_code)]
     /// The original source text being parsed.
     input: &'a str,
+    /// The next function id assigned.
+    _next_func_id: usize,
 }
 
 impl<'a> ParseContext<'a> {
     /// Creates a new `ParseContext` for the given source string.
     fn new(input: &'a str) -> Self {
-        Self { input }
+        Self { input , _next_func_id: 0usize}
     }
 
     /// Parses the full source string into a boxed [`ast::Program`].
@@ -107,7 +109,7 @@ impl<'a> ParseContext<'a> {
     /// then iterates over top-level nodes to collect `use` statements and
     /// program elements (variable declarations, struct definitions, function
     /// declarations and definitions).
-    fn parse(&self) -> ParseResult<Box<ast::Program>> {
+    fn parse(&mut self) -> ParseResult<Box<ast::Program>> {
         // Run the pest parser; convert any pest::Error into Error::Syntax.
         let pairs = <TeaLangParser as PestParser<Rule>>::parse(Rule::program, self.input)
             .map_err(|e| Error::Syntax(e.to_string()))?;

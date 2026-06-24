@@ -103,4 +103,10 @@ pub enum Error {
 
     #[error("I/O error")]
     Io(#[from] std::io::Error),
+
+    #[error("Bad dtype for range_bound, should resolve into I32, got {bad_dtype}")]
+    BadRangeRoundType { bad_dtype: Dtype },
+
+    #[error("Receiver is not a struct, got {receiver_dtype}")]
+    NonStructReceiver { receiver_dtype: Dtype },
 }

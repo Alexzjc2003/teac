@@ -5,10 +5,8 @@
 //! statements (`if`, `while`, `return`, `continue`, `break`), variable
 //! declarations, and the empty (null) statement.
 
-use crate::ast::ArithExpr;
-
 use super::decl::VarDeclStmt;
-use super::expr::{BoolUnit, FnCall, LeftVal, RightVal};
+use super::expr::{BoolUnit, ExprUnit, FnCall, LeftVal, RightVal};
 
 /// An assignment statement, e.g. `x = expr;`.
 #[derive(Debug, Clone)]
@@ -75,19 +73,11 @@ pub struct ForStmt {
     /// The loop variable.
     pub identifier: String,
     /// The start range_bound.
-    pub start: Box<RangeBound>,
+    pub start: Box<ExprUnit>,
     /// The end range_bound.
-    pub end: Box<RangeBound>,
+    pub end: Box<ExprUnit>,
     /// The statements that form the loop body.
     pub stmts: CodeBlockStmtList,
-}
-
-#[derive(Debug, Clone)]
-pub enum RangeBound {
-    ArithExpr(Box<ArithExpr>),
-    FnCall(Box<FnCall>),
-    Num(i32),
-    Id(String),
 }
 
 /// The inner kind of a statement that can appear inside a code block.

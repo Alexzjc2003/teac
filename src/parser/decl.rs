@@ -1,4 +1,4 @@
-use crate::ast;
+use crate::ast::{self, TypeSpecifier, VarDeclInner};
 
 use super::common::{get_pos, grammar_error, parse_num, Pair, ParseResult, Rule};
 use super::ParseContext;
@@ -15,7 +15,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Returns
     /// An [`ast::UseStmt`] containing the module path string.
-    pub(crate) fn parse_use_stmt(&self, pair: Pair) -> ParseResult<ast::UseStmt> {
+    pub(crate) fn parse_use_stmt(&mut self, pair: Pair) -> ParseResult<ast::UseStmt> {
         // Collect every identifier segment from the use path.
         let parts: Vec<&str> = pair
             .into_inner()
@@ -37,7 +37,7 @@ impl<'a> ParseContext<'a> {
     /// # Arguments
     /// * `pair` – the `program_element` parse-tree node.
     pub(crate) fn parse_program_element(
-        &self,
+        &mut self,
         pair: Pair,
     ) -> ParseResult<Option<Box<ast::ProgramElement>>> {
         for inner in pair.into_inner() {
@@ -85,7 +85,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `struct_def` parse-tree node.
-    pub(crate) fn parse_struct_def(&self, pair: Pair) -> ParseResult<Box<ast::StructDef>> {
+    pub(crate) fn parse_struct_def(&mut self, pair: Pair) -> ParseResult<Box<ast::StructDef>> {
         let mut identifier = String::new();
         let mut decls = Vec::new();
 
@@ -106,7 +106,10 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `typed_var_decl_list` parse-tree node.
-    pub(crate) fn parse_typed_var_decl_list(&self, pair: Pair) -> ParseResult<Vec<ast::VarDecl>> {
+    pub(crate) fn parse_typed_var_decl_list(
+        &mut self,
+        pair: Pair,
+    ) -> ParseResult<Vec<ast::VarDecl>> {
         let mut decls = Vec::new();
         for inner in pair.into_inner() {
             if inner.as_rule() == Rule::typed_var_decl {
@@ -124,7 +127,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `typed_var_decl` / `var_decl` parse-tree node.
-    pub(crate) fn parse_var_decl(&self, pair: Pair) -> ParseResult<Box<ast::VarDecl>> {
+    pub(crate) fn parse_var_decl(&mut self, pair: Pair) -> ParseResult<Box<ast::VarDecl>> {
         // Keep a clone to pass to grammar_error if needed.
         let pair_for_error = pair.clone();
         let mut identifier: Option<String> = None;
@@ -172,7 +175,10 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `type_spec` parse-tree node.
-    pub(crate) fn parse_type_spec(&self, pair: Pair) -> ParseResult<Option<ast::TypeSpecifier>> {
+    pub(crate) fn parse_type_spec(
+        &mut self,
+        pair: Pair,
+    ) -> ParseResult<Option<ast::TypeSpecifier>> {
         // Record the start position for use in the returned AST node.
         let pos = get_pos(&pair);
 
@@ -192,7 +198,13 @@ impl<'a> ParseContext<'a> {
                         .expect("Ref inner type_spec must not be empty");
                     return Ok(Some(ast::TypeSpecifier {
                         pos,
-                        inner: ast::TypeSpecifierInner::Reference(Box::new(inner_ts)),
+                        inner: ast::TypeSpecifierInner::Reference(Box::new(ast::TypeSpecifier {
+                            pos,
+                            inner: ast::TypeSpecifierInner::Array(Box::new(ast::ArrayType {
+                                type_spec: Box::new(inner_ts),
+                                size: usize::MAX,
+                            })),
+                        })),
                     }));
                 }
                 Rule::array_type => {
@@ -257,7 +269,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `var_decl_stmt` parse-tree node.
-    pub(crate) fn parse_var_decl_stmt(&self, pair: Pair) -> ParseResult<Box<ast::VarDeclStmt>> {
+    pub(crate) fn parse_var_decl_stmt(&mut self, pair: Pair) -> ParseResult<Box<ast::VarDeclStmt>> {
         let pair_for_error = pair.clone();
         for inner in pair.into_inner() {
             match inner.as_rule() {
@@ -287,7 +299,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `var_def` parse-tree node.
-    pub(crate) fn parse_var_def(&self, pair: Pair) -> ParseResult<Box<ast::VarDef>> {
+    pub(crate) fn parse_var_def(&mut self, pair: Pair) -> ParseResult<Box<ast::VarDef>> {
         let pair_for_error = pair.clone();
         let inner_pairs: Vec<_> = pair.into_inner().collect();
 
@@ -374,7 +386,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `array_initializer` parse-tree node.
-    fn parse_array_initializer(&self, pair: Pair) -> ParseResult<ast::ArrayInitializer> {
+    fn parse_array_initializer(&mut self, pair: Pair) -> ParseResult<ast::ArrayInitializer> {
         let pair_for_error = pair.clone();
         let children: Vec<_> = pair.into_inner().collect();
 
@@ -410,7 +422,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `fn_decl_stmt` parse-tree node.
-    pub(crate) fn parse_fn_decl_stmt(&self, pair: Pair) -> ParseResult<Box<ast::FnDeclStmt>> {
+    pub(crate) fn parse_fn_decl_stmt(&mut self, pair: Pair) -> ParseResult<Box<ast::FnDeclStmt>> {
         let pair_for_error = pair.clone();
         for inner in pair.into_inner() {
             if inner.as_rule() == Rule::fn_decl {
@@ -430,7 +442,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `fn_decl` parse-tree node.
-    fn parse_fn_decl(&self, pair: Pair) -> ParseResult<Box<ast::FnDecl>> {
+    fn parse_fn_decl(&mut self, pair: Pair) -> ParseResult<Box<ast::FnDecl>> {
         let mut identifier = String::new();
         let mut param_decl = None;
         let mut return_dtype = None;
@@ -460,7 +472,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `param_decl` parse-tree node.
-    fn parse_param_decl(&self, pair: Pair) -> ParseResult<Box<ast::ParamDecl>> {
+    fn parse_param_decl(&mut self, pair: Pair) -> ParseResult<Box<ast::ParamDecl>> {
         let mut param_self_mutable = None;
         let mut decls = vec![];
 
@@ -489,7 +501,7 @@ impl<'a> ParseContext<'a> {
     ///
     /// # Arguments
     /// * `pair` – the `fn_def` parse-tree node.
-    pub(crate) fn parse_fn_def(&self, pair: Pair) -> ParseResult<Box<ast::FnDef>> {
+    pub(crate) fn parse_fn_def(&mut self, pair: Pair) -> ParseResult<Box<ast::FnDef>> {
         let pair_for_error = pair.clone();
         let mut fn_decl = None;
         let mut stmts = Vec::new();
@@ -509,14 +521,14 @@ impl<'a> ParseContext<'a> {
         }))
     }
 
-    pub(crate) fn parse_impl_def(&self, pair: Pair) -> ParseResult<Box<ast::ImplDef>> {
+    pub(crate) fn parse_impl_def(&mut self, pair: Pair) -> ParseResult<Box<ast::ImplDef>> {
         let pair_for_error = pair.clone();
-        let mut identifier = None;
+        let mut struct_name = None;
         let mut fn_defs = Vec::new();
 
         for inner in pair.into_inner() {
             match inner.as_rule() {
-                Rule::identifier => identifier = Some(inner.as_str().to_string()),
+                Rule::identifier => struct_name = Some(inner.as_str().to_string()),
                 Rule::fn_def => {
                     fn_defs.push(*self.parse_fn_def(inner)?);
                 }
@@ -524,8 +536,40 @@ impl<'a> ParseContext<'a> {
             }
         }
 
+        // desugar struct methods
+        // each struct method will be defined as a module function
+        // method on instance will carry an extra parameter, in a form of
+        // fn Struct::method(self: &Struct, ...) {...}
+        for fn_def in &mut fn_defs {
+            let struct_name = struct_name
+                .clone()
+                .expect("impl block should have struct_name");
+            fn_def.fn_decl.identifier = format!("{}::{}", struct_name, fn_def.fn_decl.identifier);
+
+            if let Some(p) = &mut fn_def.fn_decl.param_decl {
+                if p.param_self_mutable.is_some() {
+                    p.decls.insert(
+                        0,
+                        ast::VarDecl {
+                            identifier: "self".to_string(),
+                            type_specifier: Some(TypeSpecifier {
+                                pos: 0,
+                                inner: ast::TypeSpecifierInner::Reference(Box::new(
+                                    TypeSpecifier {
+                                        pos: 0,
+                                        inner: ast::TypeSpecifierInner::Composite(struct_name),
+                                    },
+                                )),
+                            }),
+                            inner: VarDeclInner::Scalar,
+                        },
+                    )
+                }
+            }
+        }
+
         Ok(Box::new(ast::ImplDef {
-            identifier: identifier
+            identifier: struct_name
                 .ok_or_else(|| grammar_error("impl_def.identifier", &pair_for_error))?,
             member_funcs: fn_defs,
         }))

@@ -258,14 +258,15 @@ impl DisplayAsTree for ImplDef {
         indent_levels: &[bool],
         is_last: bool,
     ) -> Result<(), Error> {
-        let mut new_indent = indent_levels.to_vec();
-        new_indent.push(is_last);
         writeln!(
             f,
-            "{}Impl {}:",
-            tree_indent(&new_indent, false),
+            "{}Impl {}",
+            tree_indent(indent_levels, is_last),
             self.identifier
         )?;
+
+        let mut new_indent = indent_levels.to_vec();
+        new_indent.push(is_last);
 
         let last_index = self.member_funcs.len().saturating_sub(1);
         for (i, def) in self.member_funcs.iter().enumerate() {
@@ -497,24 +498,6 @@ impl DisplayAsTree for ForStmt {
         self.end.fmt_tree(f, &new_indent, false)?;
         writeln!(f, "{}Body:", tree_indent(&new_indent, false))?;
         self.stmts.fmt_tree(f, &new_indent, true)
-    }
-}
-
-impl DisplayAsTree for RangeBound {
-    fn fmt_tree(
-        &self,
-        f: &mut Formatter<'_>,
-        indent_levels: &[bool],
-        is_last: bool,
-    ) -> Result<(), Error> {
-        let mut new_indent = indent_levels.to_vec();
-        new_indent.push(is_last);
-        match self {
-            RangeBound::ArithExpr(arith_expr) => arith_expr.fmt_tree(f, &new_indent, is_last),
-            RangeBound::FnCall(fn_call) => fn_call.fmt_tree(f, &new_indent, is_last),
-            RangeBound::Num(n) => writeln!(f, "{}Num({})", tree_indent(&new_indent, is_last), n),
-            RangeBound::Id(s) => writeln!(f, "{}Id({})", tree_indent(&new_indent, is_last), s),
-        }
     }
 }
 

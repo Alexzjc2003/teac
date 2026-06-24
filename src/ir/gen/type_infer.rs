@@ -81,6 +81,9 @@ struct TypeInference<'a> {
     registry: &'a Registry,
     globals: &'a IndexMap<Rc<str>, GlobalDef>,
     env: TypeEnv,
+    /// Map from a function call's id to the actual function.
+    /// This is used for method resolution.
+    function_ids: HashMap<usize, String>,
 }
 
 impl TypeInference<'_> {
@@ -88,14 +91,17 @@ impl TypeInference<'_> {
     /// `self` but carries an independent local environment.  Used when
     /// processing branches (if/else arms, loop bodies) that need to type-check
     /// in isolation before being merged back.
-    fn fork(&self, env: TypeEnv) -> Self {
+    fn fork(&mut self, env: TypeEnv) -> Self {
         Self {
             registry: self.registry,
             globals: self.globals,
             env,
+            function_ids: HashMap::new(),
         }
     }
 }
+
+type TypeInfo = (HashMap<String, Dtype>, HashMap<usize, String>);
 
 // ---------------------------------------------------------------------------
 // Public entry point
@@ -109,11 +115,12 @@ pub fn infer_function(
     registry: &Registry,
     globals: &IndexMap<Rc<str>, GlobalDef>,
     fn_def: &ast::FnDef,
-) -> Result<HashMap<String, Dtype>, Error> {
+) -> Result<TypeInfo, Error> {
     let mut ctx = TypeInference {
         registry,
         globals,
         env: TypeEnv::new(),
+        function_ids: HashMap::new(),
     };
 
     // Seed the environment with the function's parameters so that references
@@ -145,7 +152,7 @@ pub fn infer_function(
             }
         }
     }
-    Ok(resolved)
+    Ok((resolved, ctx.function_ids.clone()))
 }
 
 // ---------------------------------------------------------------------------
@@ -166,7 +173,10 @@ impl TypeInference<'_> {
             ast::CodeBlockStmtInner::If(s) => self.process_if(s),
             ast::CodeBlockStmtInner::While(s) => self.process_while(s),
             ast::CodeBlockStmtInner::For(s) => self.process_for(s),
-            ast::CodeBlockStmtInner::Call(s) => self.check_call_args(&s.fn_call),
+            ast::CodeBlockStmtInner::Call(s) => {
+                self.type_of_fn_call(&s.fn_call)?;
+                Ok(())
+            }
             ast::CodeBlockStmtInner::Return(s) => self.process_return(s),
             ast::CodeBlockStmtInner::Continue(_)
             | ast::CodeBlockStmtInner::Break(_)
@@ -242,7 +252,7 @@ impl TypeInference<'_> {
         Ok(())
     }
 
-    fn check_array_initializer(&self, init: &ast::ArrayInitializer) -> Result<(), Error> {
+    fn check_array_initializer(&mut self, init: &ast::ArrayInitializer) -> Result<(), Error> {
         match init {
             ast::ArrayInitializer::ExplicitList(vals) => {
                 for v in vals {
@@ -292,20 +302,13 @@ impl TypeInference<'_> {
         Ok(())
     }
 
-    fn process_range_bound(&mut self, range_bound: &ast::RangeBound) -> Result<(), Error> {        
-        match range_bound {
-            ast::RangeBound::ArithExpr(arith_expr) => {
-                self.type_of_arith_expr(arith_expr)?;
-            }
-            ast::RangeBound::FnCall(fn_call) => {
-                self.type_of_fn_call(fn_call)?;
-            }
-            ast::RangeBound::Num(_) => {},
-            ast::RangeBound::Id(id) => {
-                self.resolve_variable(id.as_str())?;
-            }
+    fn process_range_bound(&mut self, range_bound: &ast::ExprUnit) -> Result<(), Error> {
+        let dtype = self.type_of_expr_unit(range_bound)?;
+        if dtype == Dtype::I32 {
+            Ok(())
+        } else {
+            Err(Error::BadRangeRoundType { bad_dtype: dtype })
         }
-        Ok(())
     }
 
     // -----------------------------------------------------------------------
@@ -318,11 +321,13 @@ impl TypeInference<'_> {
 
         let mut then_ctx = self.fork(self.env.clone());
         then_ctx.process_stmts(&stmt.if_stmts)?;
+        self.take_function_ids(&mut then_ctx)?;
         let then_env = then_ctx.env;
-
+        
         let else_env = if let Some(else_stmts) = &stmt.else_stmts {
             let mut else_ctx = self.fork(self.env.clone());
             else_ctx.process_stmts(else_stmts)?;
+            self.take_function_ids(&mut else_ctx)?;
             else_ctx.env
         } else {
             self.env.clone()
@@ -342,6 +347,7 @@ impl TypeInference<'_> {
 
         let mut body_ctx = self.fork(self.env.clone());
         body_ctx.process_stmts(&stmt.stmts)?;
+        self.take_function_ids(&mut body_ctx)?;
         let body_env = body_ctx.env;
 
         self.merge_env_single(&body_env)?;
@@ -360,6 +366,7 @@ impl TypeInference<'_> {
             .env
             .insert(stmt.identifier.clone(), VarState::Resolved(Dtype::I32));
         body_ctx.process_stmts(&stmt.stmts)?;
+        self.take_function_ids(&mut body_ctx)?;
         let body_env = body_ctx.env;
 
         self.merge_env_single(&body_env)
@@ -379,6 +386,12 @@ impl TypeInference<'_> {
     // -----------------------------------------------------------------------
     // Environment merging
     // -----------------------------------------------------------------------
+
+    fn take_function_ids(&mut self, type_ref: &mut TypeInference) -> Result<(), Error> {
+        self.function_ids
+            .extend(std::mem::take(&mut type_ref.function_ids));
+        Ok(())
+    }
 
     /// Merge two branch environments back into `self.env`.
     ///
@@ -440,7 +453,7 @@ impl TypeInference<'_> {
 
 impl TypeInference<'_> {
     /// Compute the type of a right-hand-side value.
-    fn type_of_right_val(&self, val: &ast::RightVal) -> Result<Dtype, Error> {
+    fn type_of_right_val(&mut self, val: &ast::RightVal) -> Result<Dtype, Error> {
         match &val.inner {
             ast::RightValInner::ArithExpr(expr) => self.type_of_arith_expr(expr),
             ast::RightValInner::BoolExpr(expr) => {
@@ -451,7 +464,7 @@ impl TypeInference<'_> {
     }
 
     /// Compute the type of an arithmetic expression.
-    fn type_of_arith_expr(&self, expr: &ast::ArithExpr) -> Result<Dtype, Error> {
+    fn type_of_arith_expr(&mut self, expr: &ast::ArithExpr) -> Result<Dtype, Error> {
         match &expr.inner {
             ast::ArithExprInner::ArithBiOpExpr(biop) => {
                 match (
@@ -467,13 +480,13 @@ impl TypeInference<'_> {
     }
 
     /// Compute tht type of a cast expresson.
-    fn type_of_cast_expr(&self, expr: &ast::CastExpr) -> Result<Dtype, Error> {
+    fn type_of_cast_expr(&mut self, expr: &ast::CastExpr) -> Result<Dtype, Error> {
         let orig = self.type_of_expr_unit(&expr.expr_unit)?;
         Ok(expr.as_type.clone().map_or(orig, Dtype::from))
     }
 
     /// Compute the type of a leaf expression unit.
-    fn type_of_expr_unit(&self, unit: &ast::ExprUnit) -> Result<Dtype, Error> {
+    fn type_of_expr_unit(&mut self, unit: &ast::ExprUnit) -> Result<Dtype, Error> {
         match &unit.inner {
             ast::ExprUnitInner::Num(_) => Ok(Dtype::I32),
             ast::ExprUnitInner::Float(_) => Ok(Dtype::F32),
@@ -499,7 +512,7 @@ impl TypeInference<'_> {
     /// * A name absent from the local env but present in the module's global
     ///   list yields the global's declared type.
     /// * Otherwise the name is undefined.
-    fn lookup_dtype(&self, id: &str) -> Result<Dtype, Error> {
+    fn lookup_dtype(&mut self, id: &str) -> Result<Dtype, Error> {
         match self.env.get(id) {
             Some(VarState::Resolved(dtype)) => Ok(dtype.clone()),
             Some(VarState::Pending) => Err(Error::TypeNotDetermined {
@@ -518,7 +531,7 @@ impl TypeInference<'_> {
     /// The type of a variable **used as an rvalue** (bare identifier in an
     /// expression).  Arrays decay to their element type, matching the existing
     /// inference semantics for `let x = arr;`-style expressions.
-    fn resolve_variable(&self, id: &str) -> Result<Dtype, Error> {
+    fn resolve_variable(&mut self, id: &str) -> Result<Dtype, Error> {
         let dtype = self.lookup_dtype(id)?;
         Ok(match dtype {
             Dtype::Array { element, .. } => element.as_ref().clone(),
@@ -527,16 +540,45 @@ impl TypeInference<'_> {
     }
 
     /// Type of a function call expression.
-    fn type_of_fn_call(&self, call: &ast::FnCall) -> Result<Dtype, Error> {
+    fn type_of_fn_call(&mut self, call: &ast::FnCall) -> Result<Dtype, Error> {
+        // println!("{}", call);
         self.check_call_args(call)?;
-        let name = call.qualified_name();
+        // member calls can happen in 2 forms
+        // - for receiver.method(), we inter the type of receiver (Struct),
+        //   and wire the method to Struct::method(&receiver)
+        // - for Self::method(receiver, ...), we infer the type of the first
+        //   param, and do the wiring
+        let mut receiver_type = None;
+
+        if let Some(r) = &call.receiver {
+            receiver_type = Some(self.type_of_left_val(r)?);
+        }
+
+        if let Some(module) = &call.module_prefix {
+            if module.eq("Self") {
+                receiver_type = Some(self.type_of_right_val(&call.vals[0])?);
+            }
+        }
+
+        let name = if let Some(t) = receiver_type {
+            if let Some(struct_name) = t.struct_type_name() {
+                format!("{}::{}", struct_name, call.name)
+            } else {
+                return Err(Error::NonStructReceiver { receiver_dtype: t });
+            }
+        } else {
+            call.qualified_name()
+        };
+
+        self.function_ids.insert(call.id, name.clone());
+
         match self.registry.function_types.get(&name) {
             Some(ft) => Ok(ft.return_dtype.clone()),
             None => Err(Error::FunctionNotDefined { symbol: name }),
         }
     }
 
-    fn check_call_args(&self, call: &ast::FnCall) -> Result<(), Error> {
+    fn check_call_args(&mut self, call: &ast::FnCall) -> Result<(), Error> {
         for arg in &call.vals {
             self.type_of_right_val(arg)?;
         }
@@ -544,7 +586,7 @@ impl TypeInference<'_> {
     }
 
     /// Type of an array element access (yields the element type).
-    fn type_of_array_expr(&self, expr: &ast::ArrayExpr) -> Result<Dtype, Error> {
+    fn type_of_array_expr(&mut self, expr: &ast::ArrayExpr) -> Result<Dtype, Error> {
         let arr_type = self.type_of_left_val(&expr.arr)?;
         Ok(Self::element_type_of_indexing(&arr_type))
     }
@@ -581,7 +623,7 @@ impl TypeInference<'_> {
     /// generation time.
     ///
     /// [`FunctionGenerator::handle_member_expr`]: crate::ir::function::FunctionGenerator
-    fn type_of_member_expr(&self, expr: &ast::MemberExpr) -> Result<Dtype, Error> {
+    fn type_of_member_expr(&mut self, expr: &ast::MemberExpr) -> Result<Dtype, Error> {
         let struct_type = self.type_of_left_val(&expr.struct_id)?;
         let type_name = struct_type
             .struct_type_name()
@@ -607,7 +649,7 @@ impl TypeInference<'_> {
     /// [`FunctionGenerator::handle_reference_expr`] at IR generation time.
     ///
     /// [`FunctionGenerator::handle_reference_expr`]: crate::ir::function::FunctionGenerator
-    fn type_of_reference(&self, id: &str) -> Result<Dtype, Error> {
+    fn type_of_reference(&mut self, id: &str) -> Result<Dtype, Error> {
         let var_type = self.lookup_dtype(id)?;
         let element_type = match var_type {
             Dtype::Array { element, .. } => element.as_ref().clone(),
@@ -632,7 +674,7 @@ impl TypeInference<'_> {
     }
 
     /// Resolve the type of a left-value (for type-checking, not IR gen).
-    fn type_of_left_val(&self, val: &ast::LeftVal) -> Result<Dtype, Error> {
+    fn type_of_left_val(&mut self, val: &ast::LeftVal) -> Result<Dtype, Error> {
         match &val.inner {
             ast::LeftValInner::Id(id) => self.lookup_dtype(id),
             ast::LeftValInner::ArrayExpr(expr) => self.type_of_left_val_array(expr),
@@ -640,7 +682,7 @@ impl TypeInference<'_> {
         }
     }
 
-    fn type_of_left_val_array(&self, expr: &ast::ArrayExpr) -> Result<Dtype, Error> {
+    fn type_of_left_val_array(&mut self, expr: &ast::ArrayExpr) -> Result<Dtype, Error> {
         let arr_type = self.type_of_left_val(&expr.arr)?;
         Ok(Self::element_type_of_indexing(&arr_type))
     }
@@ -649,7 +691,7 @@ impl TypeInference<'_> {
     // Boolean expression checking (just validates sub-expressions)
     // -----------------------------------------------------------------------
 
-    fn check_bool_expr(&self, expr: &ast::BoolExpr) -> Result<(), Error> {
+    fn check_bool_expr(&mut self, expr: &ast::BoolExpr) -> Result<(), Error> {
         match &expr.inner {
             ast::BoolExprInner::BoolBiOpExpr(biop) => {
                 self.check_bool_expr(&biop.left)?;
@@ -659,7 +701,7 @@ impl TypeInference<'_> {
         }
     }
 
-    fn check_bool_unit(&self, unit: &ast::BoolUnit) -> Result<(), Error> {
+    fn check_bool_unit(&mut self, unit: &ast::BoolUnit) -> Result<(), Error> {
         match &unit.inner {
             ast::BoolUnitInner::ComExpr(expr) => {
                 self.type_of_expr_unit(&expr.left)?;

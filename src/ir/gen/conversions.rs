@@ -77,10 +77,7 @@ impl From<&ast::TypeSpecifier> for Dtype {
             ast::TypeSpecifierInner::Composite(name) => Self::Struct {
                 type_name: name.clone(),
             },
-            ast::TypeSpecifierInner::Reference(inner) => Self::ptr_to(Dtype::Array {
-                element: Box::new(Self::from(inner.as_ref())),
-                length: None,
-            }),
+            ast::TypeSpecifierInner::Reference(inner) => Self::ptr_to(Self::from(inner.as_ref())),
         }
     }
 }
