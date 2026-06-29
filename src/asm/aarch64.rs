@@ -8,7 +8,7 @@ mod register_allocator;
 mod types;
 
 pub use inst::Instruction;
-pub use types::{BinOp, Operand, Register};
+pub use types::{BinOp, FBinOp, Operand, Register};
 
 use crate::asm::common::StructLayouts;
 use crate::asm::error::Error;
@@ -181,10 +181,15 @@ impl<'a> AArch64AsmGenerator<'a> {
                     dst,
                     src: Operand::Register(Register::Physical(n)),
                 },
-                ArgumentLocation::Fpr(_) => todo!(
-                    "asmt-4: lift an incoming f32 argument out of its `s_` register \
-                     into `dst` via fmov; see asmt-4.md §3.3"
-                ),
+                ArgumentLocation::Fpr(n) => {
+                    // todo!(
+                    //     "asmt-4: lift an incoming f32 argument out of its `s_` register into `dst` via fmov; see asmt-4.md §3.3"
+                    // )
+                    Instruction::Fmov {
+                        dst,
+                        src: Operand::Register(Register::Physical(n)),
+                    }
+                }
                 ArgumentLocation::Stack { offset } => Instruction::Ldr {
                     size,
                     dst,
@@ -215,6 +220,10 @@ impl<'a> AArch64AsmGenerator<'a> {
                     .map(|v| v as i64)
                     .unwrap_or(0);
                 GlobalData::Word { value }
+            }
+            ir::Dtype::F32 => {
+                todo!("got here")
+                // let value = def.initializers.as_ref().and_then(|v| v.first()).copied().map(|v| (v as i64).).
             }
             ir::Dtype::Array { element, length } => {
                 let len = length.expect("unsized array in global data");

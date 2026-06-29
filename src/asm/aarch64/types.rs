@@ -85,7 +85,6 @@ pub enum RegisterSize {
     /// operands.
     X64,
     /// 32-bit single-precision floating-point: `s0`–`s31`.
-    #[allow(dead_code)]
     S32,
 }
 
@@ -113,6 +112,7 @@ impl TryFrom<&ir::Dtype> for RegisterSize {
     fn try_from(dtype: &ir::Dtype) -> Result<Self, Self::Error> {
         match dtype {
             ir::Dtype::I1 | ir::Dtype::I32 => Ok(RegisterSize::W32),
+            ir::Dtype::F32 => Ok(RegisterSize::S32),
             ir::Dtype::Pointer { .. } => Ok(RegisterSize::X64),
             ir::Dtype::Void | ir::Dtype::Struct { .. } | ir::Dtype::Array { .. } => {
                 Err(Error::UnsupportedDtype {
@@ -137,12 +137,23 @@ pub enum BinOp {
 /// produces them from the IR's `FBiOpStmt`.  The `F` prefix mirrors the
 /// aarch64 mnemonic family and is preserved deliberately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code, clippy::enum_variant_names)]
+#[allow(clippy::enum_variant_names)]
 pub enum FBinOp {
     FAdd,
     FSub,
     FMul,
     FDiv,
+}
+
+impl From<&ir::stmt::FloatBinOp> for FBinOp {
+    fn from(value: &ir::stmt::FloatBinOp) -> Self {
+        match value {
+            ir::stmt::FloatBinOp::FAdd => Self::FAdd,
+            ir::stmt::FloatBinOp::FSub => Self::FSub,
+            ir::stmt::FloatBinOp::FMul => Self::FMul,
+            ir::stmt::FloatBinOp::FDiv => Self::FDiv,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,6 +164,19 @@ pub enum Cond {
     Le,
     Gt,
     Ge,
+}
+
+impl From<&ir::stmt::FCmpPredicate> for Cond {
+    fn from(value: &ir::stmt::FCmpPredicate) -> Self {
+        match value {
+            ir::stmt::FCmpPredicate::Oeq => Self::Eq,
+            ir::stmt::FCmpPredicate::One => Self::Ne,
+            ir::stmt::FCmpPredicate::Ogt => Self::Gt,
+            ir::stmt::FCmpPredicate::Oge => Self::Ge,
+            ir::stmt::FCmpPredicate::Olt => Self::Lt,
+            ir::stmt::FCmpPredicate::Ole => Self::Le,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

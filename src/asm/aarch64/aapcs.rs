@@ -79,8 +79,18 @@ where
         .into_iter()
         .map(|dtype| {
             let loc = match ArgumentClass::try_from(dtype)? {
-                ArgumentClass::Int => take_or_spill(&mut ngrn, NUM_INT_ARG_REGS, &mut stack_off, ArgumentLocation::Gpr),
-                ArgumentClass::Float => take_or_spill(&mut nsrn, NUM_FP_ARG_REGS, &mut stack_off, ArgumentLocation::Fpr),
+                ArgumentClass::Int => take_or_spill(
+                    &mut ngrn,
+                    NUM_INT_ARG_REGS,
+                    &mut stack_off,
+                    ArgumentLocation::Gpr,
+                ),
+                ArgumentClass::Float => take_or_spill(
+                    &mut nsrn,
+                    NUM_FP_ARG_REGS,
+                    &mut stack_off,
+                    ArgumentLocation::Fpr,
+                ),
             };
             Ok(loc)
         })
@@ -110,6 +120,7 @@ impl TryFrom<&ir::Dtype> for ArgumentClass {
             | ir::Dtype::I32
             | ir::Dtype::Pointer { .. }
             | ir::Dtype::Array { .. } => Ok(Self::Int),
+            ir::Dtype::F32 => Ok(Self::Float),
             ir::Dtype::Void | ir::Dtype::Struct { .. } => Err(Error::UnsupportedDtype {
                 dtype: dtype.clone(),
             }),

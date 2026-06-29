@@ -3,7 +3,7 @@ use std::io::Write;
 use super::frame::SCRATCH_SPILL_SLOT;
 use super::inst::Instruction;
 use super::types::{
-    Addr, BinOp, Cond, FBinOp, IndexOperand, Operand, RegisterSize, Register, SCRATCH0, SCRATCH1,
+    Addr, BinOp, Cond, FBinOp, IndexOperand, Operand, Register, RegisterSize, SCRATCH0, SCRATCH1,
 };
 use crate::asm::error::Error;
 use crate::common::Target;
@@ -598,37 +598,71 @@ impl<W: Write> AsmPrinter<W> {
     /// aarch64 mnemonics `fadd` / `fsub` / `fmul` / `fdiv`.
     fn emit_fbinop(
         &mut self,
-        _op: FBinOp,
-        _dst: Register,
-        _lhs: Register,
-        _rhs: Register,
+        op: FBinOp,
+        dst: Register,
+        lhs: Register,
+        rhs: Register,
     ) -> Result<(), Error> {
-        todo!("asmt-4: emit fadd/fsub/fmul/fdiv s_d, s_n, s_m")
+        // todo!("asmt-4: emit fadd/fsub/fmul/fdiv s_d, s_n, s_m")
+        let op = match op {
+            FBinOp::FAdd => "fadd",
+            FBinOp::FSub => "fsub",
+            FBinOp::FMul => "fmul",
+            FBinOp::FDiv => "fdiv",
+        };
+        let dst = self.reg_name(dst, RegisterSize::S32);
+        let lhs = self.reg_name(lhs, RegisterSize::S32);
+        let rhs = self.reg_name(rhs, RegisterSize::S32);
+        writeln!(self.writer, "\t{op} {dst}, {lhs}, {rhs}",)?;
+        Ok(())
     }
 
     /// Emits a single-precision floating-point comparison `fcmp s_n, s_m`.
     /// The result is implicit in NZCV and is consumed by a subsequent
     /// `BCond` arm.
-    fn emit_fcmp(&mut self, _lhs: Register, _rhs: Register) -> Result<(), Error> {
-        todo!("asmt-4: emit fcmp s_n, s_m")
+    fn emit_fcmp(&mut self, lhs: Register, rhs: Register) -> Result<(), Error> {
+        // todo!("asmt-4: emit fcmp s_n, s_m")
+        let lhs = self.reg_name(lhs, RegisterSize::S32);
+        let rhs = self.reg_name(rhs, RegisterSize::S32);
+        writeln!(self.writer, "\tfcmp {lhs}, {rhs}")?;
+        Ok(())
     }
 
     /// Emits `scvtf s_d, w_n` — signed 32-bit integer to single-precision
     /// float conversion.
-    fn emit_scvtf(&mut self, _dst: Register, _src: Register) -> Result<(), Error> {
-        todo!("asmt-4: emit scvtf s_d, w_n")
+    fn emit_scvtf(&mut self, dst: Register, src: Register) -> Result<(), Error> {
+        // todo!("asmt-4: emit scvtf s_d, w_n")
+        let dst = self.reg_name(dst, RegisterSize::S32);
+        let src = self.reg_name(src, RegisterSize::W32);
+        writeln!(self.writer, "\tscvtf {dst}, {src}")?;
+        Ok(())
     }
 
     /// Emits `fcvtzs w_d, s_n` — single-precision float to signed 32-bit
     /// integer conversion (truncating toward zero).
-    fn emit_fcvtzs(&mut self, _dst: Register, _src: Register) -> Result<(), Error> {
-        todo!("asmt-4: emit fcvtzs w_d, s_n")
+    fn emit_fcvtzs(&mut self, dst: Register, src: Register) -> Result<(), Error> {
+        // todo!("asmt-4: emit fcvtzs w_d, s_n")
+        let dst = self.reg_name(dst, RegisterSize::W32);
+        let src = self.reg_name(src, RegisterSize::S32);
+        writeln!(self.writer, "\tfcvtzs {dst}, {src}")?;
+        Ok(())
     }
 
     /// Emits `fmov s_d, s_n` (Fpr-to-Fpr) or `fmov s_d, w_n`
     /// (Gpr-to-Fpr) depending on the source operand's register class.
-    fn emit_fmov(&mut self, _dst: Register, _src: Operand) -> Result<(), Error> {
-        todo!("asmt-4: emit fmov s_d, {{s|w}}_n")
+    fn emit_fmov(&mut self, dst: Register, src: Operand) -> Result<(), Error> {
+        // todo!("asmt-4: emit fmov s_d, {{s|w}}_n")
+        let dst = self.reg_name(dst, RegisterSize::S32);
+        let src = match src {
+            Operand::Register(register) => self.reg_name(register, RegisterSize::S32),
+            Operand::Immediate(c) => {
+                let scratch = self.reg_name(Register::Physical(SCRATCH0), RegisterSize::W32);
+                self.emit_mov_imm(&scratch, c as u64)?;
+                scratch
+            }
+        };
+        writeln!(self.writer, "\tfmov {dst}, {src}")?;
+        Ok(())
     }
 
     /// Caller-saved bracket of both allocation pools.  Paired with
@@ -653,10 +687,14 @@ impl<W: Write> AsmPrinter<W> {
         writeln!(self.writer, "\tstp x9,  x10, [sp, #-16]!")?;
         writeln!(self.writer, "\tstr x8,  [sp, #-16]!")?;
         if self.current_fn_uses_fp {
-            todo!(
-                "asmt-4: preserve the caller-saved FP pool (d18-d25) here, \
-                 pushed as `d` pairs to keep sp 16-byte aligned; see asmt-4.md §3.3"
-            );
+            // todo!(
+            //     "asmt-4: preserve the caller-saved FP pool (d18-d25) here, \
+            //      pushed as `d` pairs to keep sp 16-byte aligned; see asmt-4.md §3.3"
+            // );
+            writeln!(self.writer, "\tstp d24, d25, [sp, #-16]!")?;
+            writeln!(self.writer, "\tstp d22, d23, [sp, #-16]!")?;
+            writeln!(self.writer, "\tstp d20, d21, [sp, #-16]!")?;
+            writeln!(self.writer, "\tstp d18, d19, [sp, #-16]!")?;
         }
         Ok(())
     }
@@ -667,10 +705,14 @@ impl<W: Write> AsmPrinter<W> {
     /// first (it was pushed last) and only when the function uses FP.
     fn emit_restore_caller_regs(&mut self) -> Result<(), Error> {
         if self.current_fn_uses_fp {
-            todo!(
-                "asmt-4: restore the caller-saved FP pool (d18-d25) here, \
-                 in reverse of emit_save_caller_regs; see asmt-4.md §3.3"
-            );
+            // todo!(
+            //     "asmt-4: restore the caller-saved FP pool (d18-d25) here, \
+            //      in reverse of emit_save_caller_regs; see asmt-4.md §3.3"
+            // );
+            writeln!(self.writer, "\tldp d18, d19, [sp], #16")?;
+            writeln!(self.writer, "\tldp d20, d21, [sp], #16")?;
+            writeln!(self.writer, "\tldp d22, d23, [sp], #16")?;
+            writeln!(self.writer, "\tldp d24, d25, [sp], #16")?;
         }
         writeln!(self.writer, "\tldr x8,  [sp], #16")?;
         writeln!(self.writer, "\tldp x9,  x10, [sp], #16")?;

@@ -5,6 +5,7 @@ use super::phi_lowering::{self, ParallelCopy, SplitEdge};
 use super::types::{
     Addr, BinOp, Cond, IndexOperand, Operand, Register, RegisterSize, REG_IP0, REG_X0,
 };
+use crate::asm::aarch64::types::{FBinOp, REG_S0};
 use crate::asm::common::{StackSlot, StructLayouts};
 use crate::asm::error::Error;
 use crate::common::Target;
@@ -18,7 +19,9 @@ fn mangle_bb(func: &str, bb: usize) -> String {
 fn is_terminator(stmt: &ir::stmt::Stmt) -> bool {
     matches!(
         stmt.inner,
-        ir::stmt::StmtInner::Jump(_) | ir::stmt::StmtInner::CJump(_) | ir::stmt::StmtInner::Return(_)
+        ir::stmt::StmtInner::Jump(_)
+            | ir::stmt::StmtInner::CJump(_)
+            | ir::stmt::StmtInner::Return(_)
     )
 }
 
@@ -67,12 +70,18 @@ impl<'a> FunctionGenerator<'a> {
     /// are appended.  The phi placement and edge splitting are computed
     /// by [`phi_lowering::plan`]; this method owns the walk and emission.
     /// Consumes the generator and returns the produced instructions.
-    pub fn generate(mut self, blocks: &[ir::function::BasicBlock]) -> Result<Vec<Instruction>, Error> {
+    pub fn generate(
+        mut self,
+        blocks: &[ir::function::BasicBlock],
+    ) -> Result<Vec<Instruction>, Error> {
         let plan = phi_lowering::plan(blocks);
 
         for (idx, block) in plan.blocks.iter().enumerate() {
             self.emit_label(&block.label);
-            self.emit_block_body(&block.body, plan.pending_inserts.get(&idx).map(Vec::as_slice))?;
+            self.emit_block_body(
+                &block.body,
+                plan.pending_inserts.get(&idx).map(Vec::as_slice),
+            )?;
         }
         self.emit_split_edges(&plan.splits)?;
 
@@ -158,7 +167,8 @@ impl<'a> FunctionGenerator<'a> {
 
     pub fn emit_label(&mut self, label: &ir::BlockLabel) {
         if let ir::BlockLabel::BasicBlock(n) = label {
-            self.insts.push(Instruction::Label(mangle_bb(self.func_id, *n)));
+            self.insts
+                .push(Instruction::Label(mangle_bb(self.func_id, *n)));
         }
     }
 
@@ -344,6 +354,72 @@ impl<'a> FunctionGenerator<'a> {
         Ok(())
     }
 
+    pub fn emit_fbiop(&mut self, s: &ir::stmt::FBiOpStmt) -> Result<(), Error> {
+        let dst = Register::Virtual(Self::operand_vreg(&s.dst)?);
+        let Operand::Register(lhs) = self.lower_value(&s.left)?.0 else {
+            return Err(Error::UnsupportedOperand {
+                what: "expecting a register, got imm".to_string(),
+            });
+        };
+        let Operand::Register(rhs) = self.lower_value(&s.right)?.0 else {
+            return Err(Error::UnsupportedOperand {
+                what: "expecting a register, got imm".to_string(),
+            });
+        };
+        self.insts.push(Instruction::FBinOp {
+            op: FBinOp::from(&s.kind),
+            dst,
+            lhs,
+            rhs,
+        });
+        Ok(())
+    }
+
+    pub fn emit_fcmp(&mut self, s: &ir::stmt::FCmpStmt) -> Result<(), Error> {
+        let dst = Self::operand_vreg(&s.dst)?;
+        let Operand::Register(lhs) = self.lower_value(&s.left)?.0 else {
+            return Err(Error::UnsupportedOperand {
+                what: "expecting a register, got imm".to_string(),
+            });
+        };
+        let Operand::Register(rhs) = self.lower_value(&s.right)?.0 else {
+            return Err(Error::UnsupportedOperand {
+                what: "expecting a register, got imm".to_string(),
+            });
+        };
+        let cond = Cond::from(&s.kind);
+
+        self.cond_map.insert(dst, cond);
+        self.insts.push(Instruction::FCmp { lhs, rhs });
+        Ok(())
+    }
+
+    pub fn emit_sitofp(&mut self, s: &ir::stmt::SIToFPStmt) -> Result<(), Error> {
+        let Operand::Register(dst) = self.lower_value(&s.dst)?.0 else {
+            return Err(Error::UnsupportedOperand {
+                what: "expecting a register, got imm".to_string(),
+            });
+        };
+        let src = self.lower_int_to_reg(&s.src)?;
+        self.insts.push(Instruction::Scvtf { dst, src });
+        Ok(())
+    }
+
+    pub fn emit_fptosi(&mut self, s: &ir::stmt::FPToSIStmt) -> Result<(), Error> {
+        let Operand::Register(dst) = self.lower_value(&s.dst)?.0 else {
+            return Err(Error::UnsupportedOperand {
+                what: "expecting a register, got imm".to_string(),
+            });
+        };
+        let Operand::Register(src) = self.lower_value(&s.src)?.0 else {
+            return Err(Error::UnsupportedOperand {
+                what: "expecting a register, got imm".to_string(),
+            });
+        };
+        self.insts.push(Instruction::Fcvtzs { dst, src });
+        Ok(())
+    }
+
     fn emit_gep_struct(
         &mut self,
         new_ptr: usize,
@@ -496,11 +572,22 @@ impl<'a> FunctionGenerator<'a> {
     /// pointer / array short-circuit in [`Self::emit_gpr_arg`] does
     /// not apply because no TeaLang pointer is ever AAPCS64-routed
     /// through the FPR file.
-    fn emit_fpr_arg(&mut self, _arg: &ir::Operand, _reg_idx: u8) -> Result<(), Error> {
-        todo!(
-            "asmt-4: settle an f32 argument into the FPR slot `s{{reg_idx}}` via fmov; \
-             see asmt-4.md §3.3"
-        )
+    fn emit_fpr_arg(&mut self, arg: &ir::Operand, reg_idx: u8) -> Result<(), Error> {
+        // todo!(
+        //     "asmt-4: settle an f32 argument into the FPR slot `s{{reg_idx}}` via fmov; \
+        //      see asmt-4.md §3.3"
+        // )
+        let dst = Register::Physical(reg_idx);
+        if matches!(
+            arg.dtype(),
+            ir::Dtype::Pointer { .. } | ir::Dtype::Array { .. }
+        ) {
+            self.emit_ptr_to_reg(arg, dst)
+        } else {
+            let (op, _) = self.lower_value(arg)?;
+            self.insts.push(Instruction::Fmov { dst, src: op });
+            Ok(())
+        }
     }
 
     /// Writes `arg` into the caller's outgoing-arg area at
@@ -589,6 +676,7 @@ impl<'a> FunctionGenerator<'a> {
     fn lower_int(&self, val: &ir::Operand) -> Result<Operand, Error> {
         match val {
             ir::Operand::Const(c) => Ok(Operand::Immediate(c.val)),
+            ir::Operand::FloatConst(c) => Ok(Operand::Immediate((c.val as f32).to_bits() as i64)),
             ir::Operand::Local(l) => {
                 if !matches!(l.dtype, ir::Dtype::I1 | ir::Dtype::I32) {
                     return Err(Error::UnsupportedDtype {
@@ -623,12 +711,21 @@ impl<'a> FunctionGenerator<'a> {
         }
     }
 
-    fn lower_value(&self, val: &ir::Operand) -> Result<(Operand, RegisterSize), Error> {
+    fn lower_value(&mut self, val: &ir::Operand) -> Result<(Operand, RegisterSize), Error> {
         match val {
             ir::Operand::Const(c) => Ok((Operand::Immediate(c.val), RegisterSize::W32)),
+            ir::Operand::FloatConst(_) => {
+                // A float const will be lowered into a s32 register, that is,
+                // lower_value will always return a ready-to-use register for f32.
+                let dst = Register::Virtual(self.fresh_vreg());
+                let src = self.lower_int(val)?;
+                self.insts.push(Instruction::Fmov { dst, src });
+                Ok((Operand::Register(dst), RegisterSize::S32))
+            }
             ir::Operand::Local(l) => {
                 let size = match &l.dtype {
                     ir::Dtype::I1 | ir::Dtype::I32 => RegisterSize::W32,
+                    ir::Dtype::F32 => RegisterSize::S32,
                     ir::Dtype::Pointer { .. } => {
                         if self.frame.has_alloca(l.id.0) {
                             return Err(Error::UnsupportedOperand {
@@ -689,11 +786,13 @@ impl<'a> FunctionGenerator<'a> {
                     dtype: l.dtype.clone(),
                 })
             }
-            ir::Operand::Global(g) => Ok((
-                PtrBase::Global(self.target.mangle_symbol(&g.name)),
-                None,
-            )),
+            ir::Operand::Global(g) => {
+                Ok((PtrBase::Global(self.target.mangle_symbol(&g.name)), None))
+            }
             ir::Operand::Const(_) => Err(Error::UnsupportedOperand {
+                what: format!("unsupported pointer operand: {}", val),
+            }),
+            ir::Operand::FloatConst(_) => Err(Error::UnsupportedOperand {
                 what: format!("unsupported pointer operand: {}", val),
             }),
         }
@@ -716,6 +815,9 @@ impl<'a> FunctionGenerator<'a> {
                 Ok(IndexOperand::Reg(Register::Virtual(l.id.0)))
             }
             ir::Operand::Global(_) => Err(Error::UnsupportedOperand {
+                what: format!("unsupported index operand: {}", val),
+            }),
+            ir::Operand::FloatConst(_) => Err(Error::UnsupportedOperand {
                 what: format!("unsupported index operand: {}", val),
             }),
         }
@@ -753,6 +855,10 @@ impl<'a> FunctionGenerator<'a> {
             Phi(_) => Err(Error::Internal(
                 "phi nodes should be lowered before assembly emission".into(),
             )),
+            FBiOp(s) => self.emit_fbiop(s),
+            FCmp(s) => self.emit_fcmp(s),
+            SIToFP(s) => self.emit_sitofp(s),
+            FPToSI(s) => self.emit_fptosi(s),
         }
     }
 
@@ -762,6 +868,7 @@ impl<'a> FunctionGenerator<'a> {
 
         let src_op = match src {
             ir::Operand::Const(c) => Operand::Immediate(c.val),
+            ir::Operand::FloatConst(_) => self.lower_int(src)?,
             ir::Operand::Local(l) => Operand::Register(Register::Virtual(l.id.0)),
             ir::Operand::Global(_) => {
                 return Err(Error::UnsupportedOperand {
@@ -776,10 +883,16 @@ impl<'a> FunctionGenerator<'a> {
                 dst: Register::Virtual(dst_vreg),
                 src: src_op,
             },
-            RegisterSize::S32 => todo!(
-                "asmt-4: lower an f32 phi copy to `fmov` — `mov` is invalid \
-                 between FP registers; see asmt-4.md §3.6"
-            ),
+            RegisterSize::S32 => {
+                // todo!(
+                //     "asmt-4: lower an f32 phi copy to `fmov` — `mov` is invalid \
+                //      between FP registers; see asmt-4.md §3.6"
+                // ),
+                Instruction::Fmov {
+                    dst: Register::Virtual(dst_vreg),
+                    src: src_op,
+                }
+            }
         };
         self.insts.push(inst);
         Ok(())
@@ -822,10 +935,16 @@ fn return_inst(size: RegisterSize, src: Operand) -> Instruction {
             dst: Register::Physical(REG_X0),
             src,
         },
-        RegisterSize::S32 => todo!(
-            "asmt-4: place an f32 return value into the FP return register `s0` \
-             via fmov; see asmt-4.md §3.3"
-        ),
+        RegisterSize::S32 => {
+            // todo!(
+            //     "asmt-4: place an f32 return value into the FP return register `s0` \
+            //      via fmov; see asmt-4.md §3.3"
+            // )
+            Instruction::Fmov {
+                dst: Register::Physical(REG_S0),
+                src,
+            }
+        }
     }
 }
 
@@ -838,10 +957,16 @@ fn return_value_load(size: RegisterSize, dst: Register) -> Instruction {
             dst,
             src: Operand::Register(Register::Physical(REG_X0)),
         },
-        RegisterSize::S32 => todo!(
-            "asmt-4: lift an f32 call result out of the FP return register `s0` \
-             into `dst` via fmov; see asmt-4.md §3.3"
-        ),
+        RegisterSize::S32 => {
+            // todo!(
+            //     "asmt-4: lift an f32 call result out of the FP return register `s0` \
+            //      into `dst` via fmov; see asmt-4.md §3.3"
+            // )
+            Instruction::Fmov {
+                dst,
+                src: Operand::Register(Register::Physical(REG_S0)),
+            }
+        }
     }
 }
 

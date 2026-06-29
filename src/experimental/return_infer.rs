@@ -364,7 +364,7 @@ pub(crate) fn resolve_return_types(
                 for fn_def in &impl_def.member_funcs {
                     let id = uf.fresh();
                     pending_returns.insert(
-                        format!("{}.{}", impl_def.identifier, fn_def.fn_decl.identifier),
+                        format!("{}::{}", impl_def.identifier, fn_def.fn_decl.identifier),
                         id,
                     );
                 }
@@ -699,33 +699,33 @@ impl Collector<'_> {
         Ok(())
     }
 
-    fn process_range_bound(&mut self, range_bound: &ast::RangeBound) -> Result<(), Error> {
-        match range_bound {
-            ast::RangeBound::ArithExpr(arith_expr) => {
-                let dtype = self.type_of_arith_expr(arith_expr)?;
-                unify(
-                    self.uf,
-                    &Ty::concrete(Dtype::I32),
-                    &dtype,
-                    format!("{arith_expr}").as_str(),
-                )
-            }
-            ast::RangeBound::FnCall(fn_call) => {
-                let dtype = self.type_of_fn_call(fn_call)?;
-                unify(
-                    self.uf,
-                    &Ty::concrete(Dtype::I32),
-                    &dtype,
-                    fn_call.name.as_str(),
-                )
-            }
-            ast::RangeBound::Num(_) => Ok(()),
-            ast::RangeBound::Id(id) => {
-                let dtype = self.resolve_variable(id.as_str())?;
-                unify(self.uf, &Ty::concrete(Dtype::I32), &dtype, id.as_str())
-            }
-        }
-    }
+    // fn process_range_bound(&mut self, range_bound: &ast::RangeBound) -> Result<(), Error> {
+    //     match range_bound {
+    //         ast::RangeBound::ArithExpr(arith_expr) => {
+    //             let dtype = self.type_of_arith_expr(arith_expr)?;
+    //             unify(
+    //                 self.uf,
+    //                 &Ty::concrete(Dtype::I32),
+    //                 &dtype,
+    //                 format!("{arith_expr}").as_str(),
+    //             )
+    //         }
+    //         ast::RangeBound::FnCall(fn_call) => {
+    //             let dtype = self.type_of_fn_call(fn_call)?;
+    //             unify(
+    //                 self.uf,
+    //                 &Ty::concrete(Dtype::I32),
+    //                 &dtype,
+    //                 fn_call.name.as_str(),
+    //             )
+    //         }
+    //         ast::RangeBound::Num(_) => Ok(()),
+    //         ast::RangeBound::Id(id) => {
+    //             let dtype = self.resolve_variable(id.as_str())?;
+    //             unify(self.uf, &Ty::concrete(Dtype::I32), &dtype, id.as_str())
+    //         }
+    //     }
+    // }
 
     // -----------------------------------------------------------------------
     // Branching
@@ -764,8 +764,10 @@ impl Collector<'_> {
 
     fn process_for(&mut self, stmt: &ast::ForStmt) -> Result<(), Error> {
         // process rangeBound
-        self.process_range_bound(&stmt.start)?;
-        self.process_range_bound(&stmt.end)?;
+        let type_s = self.type_of_expr_unit(&stmt.start)?;
+        unify(self.uf, &type_s, &Ty::concrete(Dtype::I32), "")?;
+        let type_s = self.type_of_expr_unit(&stmt.end)?;
+        unify(self.uf, &type_s, &Ty::concrete(Dtype::I32), "")?;
 
         let mut body_ctx = self.fork(self.env.clone());
         // inside for_loop, loop_var should be i32
@@ -978,7 +980,7 @@ impl Collector<'_> {
         let qualified_name = if let Some(receiver) = &call.receiver {
             let ty_receiver = self.type_of_left_val(receiver)?;
             if let Ty::Concrete(Dtype::Struct { type_name }) = ty_receiver {
-                format!("{}.{}", type_name, call.qualified_name())
+                format!("{}::{}", type_name, call.qualified_name())
             } else {
                 return Err(Error::TypeNotDetermined {
                     symbol: call.to_string(),

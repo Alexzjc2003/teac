@@ -1,8 +1,10 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::iter::zip;
 
 use super::frame::FrameLayout;
 use super::inst::Instruction;
-use super::types::{Addr, IndexOperand, Operand, RegisterSize, Register, SCRATCH0, SCRATCH1};
+use super::types::{Addr, IndexOperand, Operand, Register, RegisterSize, SCRATCH0, SCRATCH1};
+use crate::asm::aarch64::types::RegisterClass;
 use crate::asm::common::StackSlot;
 use crate::asm::error::Error;
 use crate::common::bitset::Bitset;
@@ -19,7 +21,6 @@ const ALLOCATABLE_REGS: [u8; NUM_COLORS] = [8, 9, 10, 11, 12, 13, 14, 15];
 /// `printer::emit_save_caller_regs`), not by the callee.  The band is
 /// kept disjoint from the FP scratch pair (`s16` / `s17`) and from the
 /// AAPCS64 argument / result registers (`s0`–`s7`).
-#[allow(dead_code)]
 const ALLOCATABLE_FPRS: [u8; NUM_COLORS] = [18, 19, 20, 21, 22, 23, 24, 25];
 
 /// Floating-point scratch pair (s16 / s17) used during spill / reload of
@@ -27,9 +28,7 @@ const ALLOCATABLE_FPRS: [u8; NUM_COLORS] = [18, 19, 20, 21, 22, 23, 24, 25];
 /// preserve them.  Share the architectural register numbers with the
 /// integer `SCRATCH0` / `SCRATCH1` because aarch64 keeps integer and FP
 /// banks separate: `s16` and `x16` are independent physical registers.
-#[allow(dead_code)]
 const F_SCRATCH0: u8 = SCRATCH0;
-#[allow(dead_code)]
 const F_SCRATCH1: u8 = SCRATCH1;
 
 /// Placement of one virtual register decided by allocation: either a
@@ -112,17 +111,17 @@ impl<'a> RegisterAllocator<'a> {
         // coloured against ALLOCATABLE_FPRS on their own interference
         // (sub)graph; the colouring below only knows the integer pool
         // ALLOCATABLE_REGS.  See asmt-4.md §3.4.
-        if vreg_sizes.values().any(|size| *size == RegisterSize::S32) {
-            todo!(
-                "asmt-4: split the interference graph by RegisterClass and \
-                 colour Fpr vregs against ALLOCATABLE_FPRS (s18-s25); \
-                 see asmt-4.md §3.4"
-            );
-        }
+        // if vreg_sizes.values().any(|size| *size == RegisterSize::S32) {
+        //     todo!(
+        //         "asmt-4: split the interference graph by RegisterClass and \
+        //          colour Fpr vregs against ALLOCATABLE_FPRS (s18-s25); \
+        //          see asmt-4.md §3.4"
+        //     );
+        // }
 
         let liveness = BackwardLiveness::compute(&gen, &kill, &cfg, Bitset::new(num_vregs));
         let mut graph = InterferenceGraph::build(self.insts, &liveness, &present, num_vregs);
-        let Coloring { coloring, spilled } = graph.color();
+        let Coloring { coloring, spilled } = graph.color(&vreg_sizes);
 
         let mut locations = HashMap::with_capacity(coloring.len() + spilled.len());
         for (vreg, color) in coloring {
@@ -151,7 +150,12 @@ fn max_vreg_index(instructions: &[Instruction]) -> Option<usize> {
 fn build_gen_kill(
     instructions: &[Instruction],
     num_vregs: usize,
-) -> (Vec<Bitset>, Vec<Bitset>, Bitset, HashMap<usize, RegisterSize>) {
+) -> (
+    Vec<Bitset>,
+    Vec<Bitset>,
+    Bitset,
+    HashMap<usize, RegisterSize>,
+) {
     let n = instructions.len();
     let mut gen = Vec::with_capacity(n);
     let mut kill = Vec::with_capacity(n);
@@ -210,20 +214,34 @@ impl InterferenceGraph {
         present: &Bitset,
         num_vregs: usize,
     ) -> Self {
-        let mut adjacency: Vec<Bitset> = (0..num_vregs).map(|_| Bitset::new(num_vregs)).collect();
+        let mut adjacency_i: Vec<Bitset> = (0..num_vregs).map(|_| Bitset::new(num_vregs)).collect();
+        let mut adjacency_f: Vec<Bitset> = adjacency_i.clone();
 
         for (i, inst) in instructions.iter().enumerate() {
             let live_out = &liveness.live_out[i];
-            if let Some((d, _)) = inst.defined_vreg_with_size() {
-                adjacency[d].union_with(live_out);
-                adjacency[d].remove(d);
+            if let Some((d, sz)) = inst.defined_vreg_with_size() {
+                let adj = match sz.class() {
+                    RegisterClass::Gpr => &mut adjacency_i,
+                    RegisterClass::Fpr => &mut adjacency_f,
+                };
+
+                adj[d].union_with(live_out);
+                adj[d].remove(d);
                 for r in live_out.iter() {
                     if r != d {
-                        adjacency[r].insert(d);
+                        adj[r].insert(d);
                     }
                 }
             }
         }
+
+        let adjacency = zip(adjacency_f, adjacency_i)
+            .map(|(f, i)| {
+                let mut a = f.clone();
+                a.union_with(&i);
+                a
+            })
+            .collect::<Vec<_>>();
 
         Self {
             present: present.clone(),
@@ -235,13 +253,13 @@ impl InterferenceGraph {
         self.adjacency[v].len()
     }
 
-    fn color(&mut self) -> Coloring {
+    fn color(&mut self, vreg_sizes: &HashMap<usize, RegisterSize>) -> Coloring {
         if self.present.is_empty() {
             return Coloring::empty();
         }
 
         let (stack, potential_spills) = self.simplify();
-        self.select(stack, potential_spills)
+        self.select(stack, potential_spills, vreg_sizes)
     }
 
     fn simplify(&mut self) -> (Vec<usize>, HashSet<usize>) {
@@ -318,7 +336,12 @@ impl InterferenceGraph {
         v
     }
 
-    fn select(&self, mut stack: Vec<usize>, potential_spills: HashSet<usize>) -> Coloring {
+    fn select(
+        &self,
+        mut stack: Vec<usize>,
+        potential_spills: HashSet<usize>,
+        vreg_sizes: &HashMap<usize, RegisterSize>,
+    ) -> Coloring {
         let mut coloring: HashMap<usize, u8> = HashMap::new();
         let mut spilled: Vec<usize> = Vec::new();
 
@@ -330,9 +353,12 @@ impl InterferenceGraph {
                 }
             }
 
-            if let Some(&color) = ALLOCATABLE_REGS
-                .iter()
-                .find(|c| used_colors & (1u32 << **c) == 0)
+            if let Some(&color) = match vreg_sizes[&v].class() {
+                RegisterClass::Gpr => ALLOCATABLE_REGS,
+                RegisterClass::Fpr => ALLOCATABLE_FPRS,
+            }
+            .iter()
+            .find(|c| used_colors & (1u32 << **c) == 0)
             {
                 coloring.insert(v, color);
             } else {
@@ -410,7 +436,12 @@ impl<'a> InstRewriter<'a> {
         });
     }
 
-    fn load_src_reg(&mut self, r: Register, size: RegisterSize, scratch: u8) -> Result<Register, Error> {
+    fn load_src_reg(
+        &mut self,
+        r: Register,
+        size: RegisterSize,
+        scratch: u8,
+    ) -> Result<Register, Error> {
         match self.map_reg(r)? {
             MappedReg::InReg(reg) => Ok(reg),
             MappedReg::Spilled(slot) => {
@@ -443,19 +474,26 @@ impl<'a> InstRewriter<'a> {
                 lhs,
                 rhs,
             } => self.rewrite_binop(*op, *size, *dst, *lhs, *rhs)?,
-            Instruction::FBinOp { .. } => {
-                todo!("asmt-4: rewrite Inst::FBinOp through the Fpr colouring + spill path")
+            Instruction::FBinOp { op, dst, lhs, rhs } => {
+                // todo!("asmt-4: rewrite Inst::FBinOp through the Fpr colouring + spill path")
+                self.rewrite_fbinop(*op, *dst, *lhs, *rhs)?
             }
             Instruction::Cmp { size, lhs, rhs } => self.rewrite_cmp(*size, *lhs, *rhs)?,
-            Instruction::FCmp { .. } => todo!("asmt-4: rewrite Inst::FCmp through the Fpr path"),
-            Instruction::Scvtf { .. } => {
-                todo!("asmt-4: rewrite Inst::Scvtf — dst is Fpr, src is Gpr")
+            Instruction::FCmp { lhs, rhs } => {
+                // todo!("asmt-4: rewrite Inst::FCmp through the Fpr path")
+                self.rewrite_fcmp(*lhs, *rhs)?
             }
-            Instruction::Fcvtzs { .. } => {
-                todo!("asmt-4: rewrite Inst::Fcvtzs — dst is Gpr, src is Fpr")
+            Instruction::Scvtf { dst, src } => {
+                // todo!("asmt-4: rewrite Inst::Scvtf — dst is Fpr, src is Gpr")
+                self.rewrite_scvtf(*dst, *src)?
             }
-            Instruction::Fmov { .. } => {
-                todo!("asmt-4: rewrite Inst::Fmov — dst is Fpr, src may be Fpr or Gpr")
+            Instruction::Fcvtzs { dst, src } => {
+                // todo!("asmt-4: rewrite Inst::Fcvtzs — dst is Gpr, src is Fpr")
+                self.rewrite_fcvtzs(*dst, *src)?
+            }
+            Instruction::Fmov { dst, src } => {
+                // todo!("asmt-4: rewrite Inst::Fmov — dst is Fpr, src may be Fpr or Gpr")
+                self.rewrite_fmov(*dst, *src)?
             }
             Instruction::Ldr { size, dst, addr } => self.rewrite_ldr(*size, *dst, addr)?,
             Instruction::Str { size, src, addr } => self.rewrite_str(*size, *src, addr)?,
@@ -484,7 +522,12 @@ impl<'a> InstRewriter<'a> {
         Ok(())
     }
 
-    fn rewrite_mov(&mut self, size: RegisterSize, dst: Register, src: Operand) -> Result<(), Error> {
+    fn rewrite_mov(
+        &mut self,
+        size: RegisterSize,
+        dst: Register,
+        src: Operand,
+    ) -> Result<(), Error> {
         let src_op = self.load_src_operand(src, size, SCRATCH1)?;
 
         match self.map_reg(dst)? {
@@ -523,7 +566,32 @@ impl<'a> InstRewriter<'a> {
         })
     }
 
-    fn rewrite_cmp(&mut self, size: RegisterSize, lhs: Register, rhs: Operand) -> Result<(), Error> {
+    fn rewrite_fbinop(
+        &mut self,
+        op: crate::asm::aarch64::FBinOp,
+        dst: Register,
+        lhs: Register,
+        rhs: Register,
+    ) -> Result<(), Error> {
+        let lhs_reg = self.load_src_reg(lhs, RegisterSize::S32, F_SCRATCH0)?;
+        let rhs_reg = self.load_src_reg(rhs, RegisterSize::S32, F_SCRATCH1)?;
+
+        self.write_to_dst(dst, RegisterSize::S32, F_SCRATCH0, |final_dst| {
+            Instruction::FBinOp {
+                op,
+                dst: final_dst,
+                lhs: lhs_reg,
+                rhs: rhs_reg,
+            }
+        })
+    }
+
+    fn rewrite_cmp(
+        &mut self,
+        size: RegisterSize,
+        lhs: Register,
+        rhs: Operand,
+    ) -> Result<(), Error> {
         let lhs_reg = self.load_src_reg(lhs, size, SCRATCH0)?;
         let rhs_op = self.load_src_operand(rhs, size, SCRATCH1)?;
 
@@ -531,6 +599,17 @@ impl<'a> InstRewriter<'a> {
             size,
             lhs: lhs_reg,
             rhs: rhs_op,
+        });
+        Ok(())
+    }
+
+    fn rewrite_fcmp(&mut self, lhs: Register, rhs: Register) -> Result<(), Error> {
+        let lhs_reg = self.load_src_reg(lhs, RegisterSize::S32, F_SCRATCH0)?;
+        let rhs_reg = self.load_src_reg(rhs, RegisterSize::S32, F_SCRATCH1)?;
+
+        self.output.push(Instruction::FCmp {
+            lhs: lhs_reg,
+            rhs: rhs_reg,
         });
         Ok(())
     }
@@ -563,9 +642,11 @@ impl<'a> InstRewriter<'a> {
         let (addr_rewritten, base_used_scratch) = self.rewrite_addr(addr, SCRATCH0)?;
         let dst_scratch = scratch_after_base(base_used_scratch);
 
-        self.write_to_dst(dst, RegisterSize::X64, dst_scratch, |final_dst| Instruction::Lea {
-            dst: final_dst,
-            addr: addr_rewritten,
+        self.write_to_dst(dst, RegisterSize::X64, dst_scratch, |final_dst| {
+            Instruction::Lea {
+                dst: final_dst,
+                addr: addr_rewritten,
+            }
         })
     }
 
@@ -587,11 +668,46 @@ impl<'a> InstRewriter<'a> {
         };
         let dst_scratch = scratch_after_base(base_used_scratch);
 
-        self.write_to_dst(dst, RegisterSize::X64, dst_scratch, |final_dst| Instruction::Gep {
-            dst: final_dst,
-            base: base_reg,
-            index: index_rewritten,
-            scale,
+        self.write_to_dst(dst, RegisterSize::X64, dst_scratch, |final_dst| {
+            Instruction::Gep {
+                dst: final_dst,
+                base: base_reg,
+                index: index_rewritten,
+                scale,
+            }
+        })
+    }
+
+    fn rewrite_scvtf(&mut self, dst: Register, src: Register) -> Result<(), Error> {
+        let src_reg = self.load_src_reg(src, RegisterSize::W32, SCRATCH0)?;
+
+        self.write_to_dst(dst, RegisterSize::S32, F_SCRATCH0, |final_dst| {
+            Instruction::Scvtf {
+                dst: final_dst,
+                src: src_reg,
+            }
+        })
+    }
+
+    fn rewrite_fcvtzs(&mut self, dst: Register, src: Register) -> Result<(), Error> {
+        let src_reg = self.load_src_reg(src, RegisterSize::S32, F_SCRATCH0)?;
+
+        self.write_to_dst(dst, RegisterSize::W32, SCRATCH0, |final_dst| {
+            Instruction::Fcvtzs {
+                dst: final_dst,
+                src: src_reg,
+            }
+        })
+    }
+
+    fn rewrite_fmov(&mut self, dst: Register, src: Operand) -> Result<(), Error> {
+        let src_op = self.load_src_operand(src, RegisterSize::S32, F_SCRATCH1)?;
+
+        self.write_to_dst(dst, RegisterSize::S32, F_SCRATCH0, |final_dst| {
+            Instruction::Fmov {
+                dst: final_dst,
+                src: src_op,
+            }
         })
     }
 
